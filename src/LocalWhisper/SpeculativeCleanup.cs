@@ -13,11 +13,19 @@ internal sealed class SpeculativeCleanup
     private readonly object gate = new();
     private readonly List<Guess> guesses = [];
     private bool closed;
+    private string? atStop, latest;
 
     internal SpeculativeCleanup(Func<string, SessionMetrics, CancellationToken, Task<CleanupResult>> clean, SessionMetrics trace, CancellationToken cancellation)
     { this.clean = clean; this.trace = trace; this.cancellation = cancellation; }
 
     internal int Started { get { lock (gate) return guesses.Count; } }
+
+    // Called once when the key is released, with the interim at that moment.
+    internal void Start(string? interim)
+    {
+        lock (gate) atStop = interim ?? "";
+        Offer(interim);
+    }
 
     // Called from the streaming receive thread whenever the interim changes.
     public void Offer(string? text)
@@ -26,7 +34,9 @@ internal sealed class SpeculativeCleanup
         if (words.Length == 0) return;
         lock (gate)
         {
-            if (closed || cancellation.IsCancellationRequested || guesses.Count >= Limit || guesses.Any(guess => guess.Words == words)) return;
+            if (closed) return;
+            latest = text;
+            if (cancellation.IsCancellationRequested || guesses.Count >= Limit || guesses.Any(guess => guess.Words == words)) return;
             var guess = new Guess(words, trace.ElapsedMs, CancellationTokenSource.CreateLinkedTokenSource(cancellation));
             // Each request logs separately; only the one used is merged into the session's metrics.
             guess.Task = Task.Run(async () =>
@@ -42,10 +52,17 @@ internal sealed class SpeculativeCleanup
 
     internal async Task<CleanupResult> CleanAsync(string final)
     {
-        var guess = Close(Words(final));
+        var words = Words(final);
+        var guess = Close(words);
+        // How far the interim was from the final shows whether waiting for the final is worth it. Counts only.
+        string? stop, last;
+        lock (gate) { stop = atStop; last = latest; }
+        var finalWords = Split(words);
+        var distance = new SpeculationDistance(finalWords.Length, stop is null ? null : WordEdits(Split(Words(stop)), finalWords),
+            WordEdits(Split(Words(last ?? stop)), finalWords));
         if (guess is null)
         {
-            trace.Speculated(false, Started, null, null);
+            trace.Speculated(false, Started, null, null, distance);
             return await clean(final, trace, cancellation).ConfigureAwait(false);
         }
         var arrived = trace.ElapsedMs;
@@ -56,7 +73,7 @@ internal sealed class SpeculativeCleanup
             trace.Absorb(guess.Metrics);
             // Without speculation, cleanup would have started when the final arrived and taken as long as this request did.
             double? saved = guess.EndedMs is { } ended ? Math.Max(0, Math.Min(ended - guess.StartedMs, arrived - guess.StartedMs)) : null;
-            trace.Speculated(true, Started, guess.StartedMs, saved);
+            trace.Speculated(true, Started, guess.StartedMs, saved, distance);
         }
     }
 
@@ -92,6 +109,22 @@ internal sealed class SpeculativeCleanup
             else if (char.IsWhiteSpace(c) && words.Length > 0 && words[^1] != ' ') words.Append(' ');
         }
         return words.ToString().TrimEnd();
+    }
+
+    private static string[] Split(string words) => words.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    // Word-level edit distance: insertions, deletions and substitutions needed to turn the interim into the final.
+    internal static int WordEdits(string[] from, string[] to)
+    {
+        var previous = Enumerable.Range(0, to.Length + 1).ToArray();
+        var current = new int[to.Length + 1];
+        for (var i = 1; i <= from.Length; i++)
+        {
+            current[0] = i;
+            for (var j = 1; j <= to.Length; j++)
+                current[j] = Math.Min(Math.Min(previous[j] + 1, current[j - 1] + 1), previous[j - 1] + (from[i - 1] == to[j - 1] ? 0 : 1));
+            (previous, current) = (current, previous);
+        }
+        return previous[to.Length];
     }
 
     private sealed class Guess(string words, double startedMs, CancellationTokenSource source)

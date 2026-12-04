@@ -52,6 +52,17 @@ if (!process.versions.electron) {
       requests: { mean: mean(tried.map(r => r.speculation.requests)), median: median(tried.map(r => r.speculation.requests)) },
       matchedAfterStopMs: { mean: mean(values(hits, r => r.speculation.matchedAfterStopMs)), median: median(values(hits, r => r.speculation.matchedAfterStopMs)) },
       estimatedSavedMs: { mean: mean(values(hits, r => r.speculation.savedMs)), median: median(values(hits, r => r.speculation.savedMs)) },
+      // How close the interim was to the final: if it is usually identical, waiting for the final buys little.
+      interimAccuracy: Object.fromEntries([['atStop', 'stopWordEdits'], ['last', 'lastWordEdits']].map(([name, field]) => {
+        const measured = tried.filter(r => Number.isFinite(r.speculation[field]) && r.speculation.finalWords > 0);
+        const edits = measured.map(r => r.speculation[field]);
+        return [name, { sessions: measured.length,
+          identicalPct: measured.length ? 100 * edits.filter(e => e === 0).length / measured.length : null,
+          withinOneWordPct: measured.length ? 100 * edits.filter(e => e <= 1).length / measured.length : null,
+          wordEdits: { mean: mean(edits), median: median(edits), max: edits.length ? Math.max(...edits) : null },
+          editedWordsPct: { mean: mean(measured.map(r => 100 * r.speculation[field] / r.speculation.finalWords)),
+            median: median(measured.map(r => 100 * r.speculation[field] / r.speculation.finalWords)) } }];
+      })),
       stopToPasteMs: Object.fromEntries([['hit', hits], ['miss', misses]].map(([name, list]) =>
         [name, { count: list.length, mean: mean(list.map(r => r.totalMs)), median: median(list.map(r => r.totalMs)) }]))
     };

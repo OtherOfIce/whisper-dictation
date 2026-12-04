@@ -41,6 +41,9 @@ internal static class SpeculationChecks
             && SpeculativeCleanup.Words(" - ") == "" && SpeculativeCleanup.Words(null) == "",
             "Speculation compares lowercase words, digits and apostrophes only");
 
+        check(SpeculativeCleanup.WordEdits(["a", "b", "c"], ["a", "x", "c", "d"]) == 2 && SpeculativeCleanup.WordEdits([], ["a", "b"]) == 2
+            && SpeculativeCleanup.WordEdits(["a", "b"], ["a", "b"]) == 0, "Word edits count substitutions, insertions and deletions");
+
         static CleanupResult Result(string text) => new(text, 0, 0, 0, 0.001m, "default", CleanupService.DeepSeekModel);
 
         {
@@ -52,13 +55,16 @@ internal static class SpeculationChecks
                 await Task.Delay(20, token);
                 return Result("Clean: " + input);
             }, trace, default);
+            speculation.Start("hello world how");
             speculation.Offer("hello world how are you");
             speculation.Offer("Hello world, how are you");
             var result = await speculation.CleanAsync("Hello world. How are you?");
-            check(result.Text == "Clean: hello world how are you" && inputs.SequenceEqual(["hello world how are you"]),
+            check(result.Text == "Clean: hello world how are you" && inputs.Order().SequenceEqual(["hello world how", "hello world how are you"]),
                 "A speculation hit uses the speculative result without a second request");
-            check(trace.Snapshot().Speculation is { Hit: true, Requests: 1, MatchedAfterStopMs: >= 0, SavedMs: >= 0 },
+            check(trace.Snapshot().Speculation is { Hit: true, Requests: 2, MatchedAfterStopMs: >= 0, SavedMs: >= 0 },
                 "A hit records its request count, match time and saved time");
+            check(trace.Snapshot().Speculation is { FinalWords: 5, StopWordEdits: 2, LastWordEdits: 0 },
+                "Speculation records how many words the Stop and last interims differ from the final, without the text");
         }
 
         {
@@ -138,9 +144,12 @@ internal static class SpeculationChecks
         foreach (var winner in new[] { 1, 2 })
         {
             var attempts = 0; var loserCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            using var http = new HttpClient(new Handler(async (_, token) =>
+            var models = new string?[3];
+            using var http = new HttpClient(new Handler(async (request, token) =>
             {
                 var number = Interlocked.Increment(ref attempts);
+                using (var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token)))
+                    models[number] = body.RootElement.GetProperty("model").GetString();
                 try
                 {
                     if (number != winner) await Task.Delay(Timeout.Infinite, token);
@@ -161,6 +170,9 @@ internal static class SpeculationChecks
                 && snapshot.ParallelRequests.Single(r => r.Selected).Attempt == winner
                 && snapshot.ParallelRequests.Single(r => !r.Selected).Outcome == "Cancelled",
                 "The cleanup hedge records both requests and cancels the loser");
+            check(models[1] == CleanupService.DeepSeekModel && models[2] == CleanupService.DeepSeekHedgeModel
+                && snapshot.ParallelRequests.Single(r => r.Attempt == 2).Model == CleanupService.DeepSeekHedgeModel,
+                "The cleanup hedge goes to a different provider's route and is recorded under that model");
         }
 
         {

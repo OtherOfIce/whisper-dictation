@@ -72,4 +72,6 @@ test('speculative cleanup reports hits, misses and saved time without transcript
     { 'Speculative cleanup': 'Used · 2 requests', 'Matching interim': '120 ms after Stop', 'Speculation saved': '≈ 310 ms' });
   assert.deepEqual(rows({ speculation: { hit: false, requests: 3 } }), { 'Speculative cleanup': 'Missed · 3 requests' });
   assert.deepEqual(rows({ speculation: { hit: false, requests: 0 } }), { 'Speculative cleanup': 'No interim text at Stop' });
+  assert.deepEqual(rows({ speculation: { hit: false, requests: 1, finalWords: 12, stopWordEdits: 2, lastWordEdits: 0 } }),
+    { 'Speculative cleanup': 'Missed · 1 request', 'Interim at Stop': '2 of 12 words changed', 'Last interim': '0 of 12 words changed' });
 });

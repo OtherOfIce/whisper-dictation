@@ -21,6 +21,9 @@ internal sealed class CleanupService(HttpClient client, IReadOnlyList<string>? v
     public const string LunaFast = "luna-fast";
     public const string DeepSeek = "deepseek";
     public const string DeepSeekModel = "deepseek/deepseek-v4.1-flash-fast";
+    // Same model family on Fireworks rather than Baseten, so its slow moments rarely coincide with the main route's.
+    // It matched the main route on the cleanup suites; an identical second request to Baseten slowed its twin down.
+    public const string DeepSeekHedgeModel = "deepseek/deepseek-v4.1-flash-1017-ultrafast";
     internal static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(15);
 
     // Each cleanup model has its own prompt in shared/cleanup/, tuned against tools/cleanup-eval.
@@ -37,10 +40,10 @@ internal sealed class CleanupService(HttpClient client, IReadOnlyList<string>? v
         SendServiceTier: false, Prompt: DeepSeekPrompt, Gateway: CleanupGateway.Vercel,
         Timeout: TimeSpan.FromMilliseconds(Math.Min(DefaultTimeout.TotalMilliseconds, 2500 + 2 * Encoding.UTF8.GetByteCount(text))));
 
-    // Benchmark p90 was about 0.4 s on short text, so a request still running at 0.45 s is in the slow tail.
+    // Real DeepSeek cleanups had a median of 0.4 s but p95 0.87 s and p99 1.9 s; a hedge request costs a fraction of a cent.
     // Longer dictations need more output time before a second request is worth sending.
     internal Func<string, TimeSpan> HedgeDelay { get; init; } = DefaultHedgeDelay;
-    internal static TimeSpan DefaultHedgeDelay(string text) => TimeSpan.FromMilliseconds(450 + 0.5 * Encoding.UTF8.GetByteCount(text));
+    internal static TimeSpan DefaultHedgeDelay(string text) => TimeSpan.FromMilliseconds(400 + 0.5 * Encoding.UTF8.GetByteCount(text));
 
     public async Task<string> CleanAsync(string text, string key, string mode, CancellationToken cancellation)
         => await CleanAsync(text, null, key, mode, cancellation).ConfigureAwait(false);
@@ -50,7 +53,11 @@ internal sealed class CleanupService(HttpClient client, IReadOnlyList<string>? v
     internal async Task<CleanupResult> DeepSeekAsync(string text, InsertionContext? context, string gatewayKey, string openRouterKey,
         SessionMetrics? metrics, CancellationToken cancellation)
     {
-        try { return await HedgedAsync(text, context, gatewayKey, DeepSeekProfile(text), metrics, cancellation).ConfigureAwait(false); }
+        try
+        {
+            return await HedgedAsync(text, context, gatewayKey, DeepSeekProfile(text), metrics, cancellation,
+                DeepSeekProfile(text) with { Model = DeepSeekHedgeModel }).ConfigureAwait(false);
+        }
         catch (Exception ex) when (!cancellation.IsCancellationRequested && !string.IsNullOrWhiteSpace(openRouterKey))
         {
             metrics?.Fallback(DeepSeekModel, ex.Message);
@@ -58,21 +65,22 @@ internal sealed class CleanupService(HttpClient client, IReadOnlyList<string>? v
         }
     }
 
-    // A request that outlives the hedge delay gets one identical sibling; the first success wins and the other is cancelled.
+    // A request that outlives the hedge delay gets one sibling (the same request unless a hedge profile is given);
+    // the first success wins and the other is cancelled.
     internal async Task<CleanupResult> HedgedAsync(string text, InsertionContext? context, string key,
-        CleanupRequestProfile profile, SessionMetrics? metrics, CancellationToken cancellation)
+        CleanupRequestProfile profile, SessionMetrics? metrics, CancellationToken cancellation, CleanupRequestProfile? hedge = null)
     {
         var sources = new List<CancellationTokenSource>();
-        var attempts = new List<(Task<CleanupResult> Task, Stopwatch Watch)>();
-        void Start()
+        var attempts = new List<(Task<CleanupResult> Task, Stopwatch Watch, string Model)>();
+        void Start(CleanupRequestProfile route)
         {
             var source = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             sources.Add(source);
             var watch = Stopwatch.StartNew();
-            attempts.Add((CleanupAsync(text, context, key, CleanupServiceTier.Standard, profile, source.Token), watch));
+            attempts.Add((CleanupAsync(text, context, key, CleanupServiceTier.Standard, route, source.Token), watch, route.Model));
         }
         var cutoff = HedgeDelay(text);
-        Start();
+        Start(profile);
         try
         {
             using (var timer = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
@@ -82,7 +90,7 @@ internal sealed class CleanupService(HttpClient client, IReadOnlyList<string>? v
                 if (first == attempts[0].Task) return await attempts[0].Task.ConfigureAwait(false);
             }
             cancellation.ThrowIfCancellationRequested();
-            Start();
+            Start(hedge ?? profile);
             var raceId = Guid.NewGuid().ToString("N");
             var pending = attempts.Select(attempt => attempt.Task).ToList();
             Exception? failure = null;
@@ -95,11 +103,11 @@ internal sealed class CleanupService(HttpClient client, IReadOnlyList<string>? v
                 try
                 {
                     var result = await finished.ConfigureAwait(false);
-                    metrics?.ParallelRequest(new(raceId, number, profile.Model, elapsed, "Completed", true));
+                    metrics?.ParallelRequest(new(raceId, number, attempts[number - 1].Model, elapsed, "Completed", true));
                     foreach (var loser in pending)
                     {
                         var index = attempts.FindIndex(attempt => attempt.Task == loser);
-                        metrics?.ParallelRequest(new(raceId, index + 1, profile.Model, attempts[index].Watch.Elapsed.TotalMilliseconds, "Cancelled", false));
+                        metrics?.ParallelRequest(new(raceId, index + 1, attempts[index].Model, attempts[index].Watch.Elapsed.TotalMilliseconds, "Cancelled", false));
                     }
                     metrics?.Hedge(cutoff.TotalMilliseconds, number, elapsed, null, null, "Cleanup");
                     return result;
@@ -107,7 +115,7 @@ internal sealed class CleanupService(HttpClient client, IReadOnlyList<string>? v
                 catch (Exception ex) when (!cancellation.IsCancellationRequested)
                 {
                     failure ??= ex;
-                    metrics?.ParallelRequest(new(raceId, number, profile.Model, elapsed, ex is TimeoutException ? "Timed out" : "Failed", false));
+                    metrics?.ParallelRequest(new(raceId, number, attempts[number - 1].Model, elapsed, ex is TimeoutException ? "Timed out" : "Failed", false));
                 }
             }
             throw failure ?? new InvalidDataException("Both cleanup requests failed.");

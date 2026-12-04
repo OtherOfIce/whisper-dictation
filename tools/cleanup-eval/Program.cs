@@ -3,9 +3,9 @@ using System.Text.Json;
 using LocalWhisper;
 
 var outputPath = Argument(args, "--output");
-// --cleanup-mode deepseek evaluates the production DeepSeek profile: Vercel gateway, model and shipped prompt.
+// --cleanup-mode deepseek evaluates the production DeepSeek profile: Vercel gateway, model and shipped prompt. --model overrides the route.
 var deepSeekMode = Argument(args, "--cleanup-mode") == CleanupService.DeepSeek;
-var model = deepSeekMode ? CleanupService.DeepSeekModel : Argument(args, "--model") ?? CleanupService.Model;
+var model = Argument(args, "--model") ?? (deepSeekMode ? CleanupService.DeepSeekModel : CleanupService.Model);
 var provider = Argument(args, "--provider");
 var reasoningEffort = Argument(args, "--reasoning-effort") ?? (model == CleanupService.Model || deepSeekMode ? "none" : "low");
 var minimumCompletionTokens = IntArgument(args, "--minimum-completion-tokens") ?? 0;

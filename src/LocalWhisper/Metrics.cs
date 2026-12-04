@@ -9,7 +9,14 @@ public sealed record HedgeEvent(double CutoffMs, int WinnerAttempt, double Winne
     public string Stage { get; init; } = "Transcription";
 }
 // Counts and timings only: the speculated interim text is never stored.
-public sealed record SpeculationEvent(bool Hit, int Requests, double? MatchedAfterStopMs, double? SavedMs);
+public sealed record SpeculationEvent(bool Hit, int Requests, double? MatchedAfterStopMs, double? SavedMs)
+{
+    public int? FinalWords { get; init; }
+    // Word edits from the interim to the final, at Stop and for the last interim before the final. An empty interim counts every word.
+    public int? StopWordEdits { get; init; }
+    public int? LastWordEdits { get; init; }
+}
+public sealed record SpeculationDistance(int FinalWords, int? StopWordEdits, int LastWordEdits);
 public sealed record ParallelRequestEvent(string RaceId, int Attempt, string Model, double DurationMs, string Outcome, bool Selected);
 public sealed record RequestEvent(string Model, double DurationMs, string Outcome);
 public sealed record FallbackEvent(string Model, string Error);
@@ -97,9 +104,10 @@ public sealed class SessionMetrics
         lock (gate) hedges.Add(new(cutoffMs, winnerAttempt, winnerMs, loserMs, savedMs) { Stage = stage });
     }
     // matchedMs is on this session's clock; it is stored relative to Stop.
-    public void Speculated(bool hit, int requests, double? matchedMs, double? savedMs)
+    public void Speculated(bool hit, int requests, double? matchedMs, double? savedMs, SpeculationDistance? distance = null)
     {
-        lock (gate) speculation = new(hit, requests, matchedMs is { } at && stopMs is { } stop ? at - stop : null, savedMs);
+        lock (gate) speculation = new(hit, requests, matchedMs is { } at && stopMs is { } stop ? at - stop : null, savedMs)
+        { FinalWords = distance?.FinalWords, StopWordEdits = distance?.StopWordEdits, LastWordEdits = distance?.LastWordEdits };
     }
     // Speculative cleanup logs each request separately; only the one that was used joins the session.
     internal void Absorb(SessionMetrics other)

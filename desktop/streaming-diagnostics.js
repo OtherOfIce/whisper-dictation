@@ -34,8 +34,13 @@ function speculationFacts(metrics, formatDuration) {
   const speculation = metrics.speculation;
   if (!speculation) return [];
   const requests = `${speculation.requests} ${speculation.requests === 1 ? 'request' : 'requests'}`;
-  if (!speculation.hit) return [['Speculative cleanup', speculation.requests ? `Missed · ${requests}` : 'No interim text at Stop']];
-  const facts = [['Speculative cleanup', `Used · ${requests}`]];
+  const facts = [['Speculative cleanup', speculation.hit ? `Used · ${requests}` : speculation.requests ? `Missed · ${requests}` : 'No interim text at Stop']];
+  const changed = edits => `${edits} of ${speculation.finalWords} ${speculation.finalWords === 1 ? 'word' : 'words'} changed`;
+  if (speculation.finalWords != null) {
+    if (speculation.stopWordEdits != null) facts.push(['Interim at Stop', changed(speculation.stopWordEdits)]);
+    if (speculation.lastWordEdits != null) facts.push(['Last interim', changed(speculation.lastWordEdits)]);
+  }
+  if (!speculation.hit) return facts;
   if (speculation.matchedAfterStopMs != null) facts.push(['Matching interim', `${formatDuration(Math.max(0, speculation.matchedAfterStopMs))} after Stop`]);
   if (speculation.savedMs != null) facts.push(['Speculation saved', `≈ ${formatDuration(speculation.savedMs)}`]);
   return facts;

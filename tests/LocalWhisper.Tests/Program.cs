@@ -17,6 +17,7 @@ internal static class Program
             if (args.Contains("--paste-only")) { PasteChecks.Run(Check); return; }
             if (args.Contains("--benchmark")) { Benchmark().GetAwaiter().GetResult(); return; }
             if (args.Contains("--mai-pause-benchmark")) { MaiPauseBenchmark.RunAsync().GetAwaiter().GetResult(); return; }
+            if (args.Contains("--cleanup-route-benchmark")) { CleanupRouteBenchmark.RunAsync(args).GetAwaiter().GetResult(); return; }
             if (args.Contains("--speculation-benchmark")) { SpeculationBenchmark.RunAsync(args).GetAwaiter().GetResult(); return; }
             if (args.Contains("--mai-dual-benchmark")) { MaiDualBenchmark.RunAsync(args).GetAwaiter().GetResult(); return; }
             if (args.Contains("--credits"))

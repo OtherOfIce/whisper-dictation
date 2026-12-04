@@ -378,7 +378,7 @@ internal sealed class EngineApp : ApplicationContext
             speculation = new SpeculativeCleanup(async (input, log, token) => await DeepSeekCleanupAsync(input,
                 capturedContext is null ? InsertionContext.Empty : await capturedContext, log, token), trace, cancellation.Token);
             active.InterimChanged += speculation.Offer;
-            speculation.Offer(active.Interim);
+            speculation.Start(active.Interim);
         }
         try
         {
