@@ -87,7 +87,7 @@ function renderSettings() {
   $('live-chunks-note').textContent = model?.streaming ? 'Not needed: this model already streams audio while you speak.' : 'Experimental. Uploads at pauses to shorten the wait, but can change punctuation.';
   $('double-transcription').disabled = !model?.parallelRequests;
   $('gateway-cost-card').hidden = !(s.hasGatewayKey && s.transcriptionModel === 'mai-transcribe-2-streaming');
-  renderUpdate();
+  renderUpdate(); renderAutoStart();
 }
 function renderMicrophones(devices, selected) {
   const options = [new Option('System default', '')];
@@ -197,12 +197,43 @@ function renderUpdate() {
   $('update-status').textContent = updateText(update);
   $('about-install').hidden = !ready; $('about-badge').hidden = !ready;
   $('about-check').disabled = $('settings-check-updates').disabled = ['checking', 'downloading', 'unsupported'].includes(update?.state) || ready;
-  $('update-card').hidden = !ready;
-  if (ready) { $('update-title').textContent = 'Update ready'; $('update-detail').textContent = `Version ${update.version} installs when you step away.`; }
+  renderUpdatePill(update);
 }
-const checkForUpdates = async () => { try { app.update = await call('checkForUpdates'); renderUpdate(); } catch (error) { fail(error); } };
+// The corner button: quiet while downloading, green and clickable once an update is ready.
+function renderUpdatePill(update) {
+  const pill = $('update-pill'), state = update?.state;
+  pill.hidden = !['downloading', 'ready'].includes(state);
+  if (pill.hidden) return;
+  const ready = state === 'ready', label = ready ? `Restart to update` : `Updating${update.progress ? ` ${update.progress}%` : '…'}`;
+  if (pill.dataset.label === label) return; // keeps the pulse from restarting on every progress event
+  pill.dataset.label = label;
+  pill.classList.toggle('ready', ready);
+  pill.title = ready ? `Version ${update.version} is downloaded. Restart Local Whisper to install it now, or it installs when you step away.` : `Downloading version ${update.version}`;
+  pill.replaceChildren(icon(ready ? 'refresh' : 'download'), document.createTextNode(label));
+}
+async function checkForUpdates() {
+  try {
+    app.update = await call('checkForUpdates'); renderUpdate();
+    const state = app.update?.state;
+    toast(state === 'downloading' ? `Downloading version ${app.update.version}…` : state === 'ready' ? `Version ${app.update.version} is ready to install.` : state === 'error' ? 'Could not check for updates.' : 'You’re up to date.');
+  } catch (error) { fail(error); }
+}
 $('about-check').onclick = checkForUpdates; $('settings-check-updates').onclick = checkForUpdates;
 const installUpdate = () => call('installUpdate').catch(fail);
-$('about-install').onclick = installUpdate; $('update-install').onclick = installUpdate;
+$('about-install').onclick = installUpdate;
+$('update-pill').onclick = () => app.update?.state === 'ready' ? installUpdate() : openSettings('about');
+
+// --- Start with Windows ---
+function renderAutoStart() {
+  const status = app.autoStart || { supported: false, enabled: false };
+  $('auto-start').checked = status.enabled; $('auto-start').disabled = !status.supported;
+  $('auto-start-note').textContent = status.supported ? 'Open quietly in the tray when you sign in, so the shortcut is ready.' : 'Available in the installed app. This copy is a development build.';
+}
+$('auto-start').onchange = async () => {
+  const enabled = $('auto-start').checked;
+  try { app.autoStart = await call('setAutoStart', { enabled }); toast(app.autoStart.enabled ? 'Local Whisper starts with Windows' : 'Local Whisper no longer starts with Windows'); }
+  catch (error) { fail(error); }
+  renderAutoStart();
+};
 $('open-logs').onclick = () => call('openLogs').catch(fail);
 $('about-restart-engine').onclick = () => call('restartEngine').then(() => toast('Restarting the engine…')).catch(fail);

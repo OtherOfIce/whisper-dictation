@@ -48,7 +48,7 @@ window.whisper.onEvent(event => {
 });
 
 call('initial').then(initial => {
-  app.history = initial.history; app.settings = initial.settings || {}; app.update = initial.update; app.version = initial.version || '';
+  app.history = initial.history; app.settings = initial.settings || {}; app.update = initial.update; app.autoStart = initial.autoStart; app.version = initial.version || '';
   app.learned = new Set(initial.learnedTerms || []);
   renderSync(initial.dictionarySync); renderSettings(); renderAll(); renderDictionary();
   renderCosts(initial.costs); renderBalance(initial.balance); renderGatewayBalance(initial.gatewayBalance);

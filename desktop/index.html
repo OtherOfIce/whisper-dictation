@@ -9,6 +9,7 @@
 </head>
 <body>
   <div class="titlebar">
+    <button id="update-pill" class="update-pill" type="button" hidden></button>
     <div class="window-actions">
       <button data-window="minimize" aria-label="Minimize"><span data-icon="minus"></span></button>
       <button data-window="maximize" aria-label="Maximize"><span data-icon="square"></span></button>
@@ -22,11 +23,6 @@
     <button class="nav-item" data-view="history"><span data-icon="history"></span>History</button>
     <button class="nav-item" data-view="dictionary"><span data-icon="book"></span>Dictionary</button>
     <div class="sidebar-bottom">
-      <div id="update-card" class="update-card" hidden>
-        <strong id="update-title">Update ready</strong>
-        <span id="update-detail" class="small"></span>
-        <button id="update-install" class="primary-button small-button" type="button">Restart now</button>
-      </div>
       <button class="nav-item" id="open-settings"><span data-icon="settings"></span>Settings</button>
       <div id="engine-status" class="engine-status" role="status"><span class="engine-dot"></span><span id="engine-label">Starting…</span></div>
     </div>
@@ -191,6 +187,10 @@
             <div class="row">
               <div><h3>Lock mode</h3><p class="muted">Press the shortcut once to start and again to finish. Turn off to hold while speaking and release to insert.</p></div>
               <label class="switch"><input id="lock-mode" type="checkbox" aria-label="Lock mode"><span></span></label>
+            </div>
+            <div class="row">
+              <div><h3>Start with Windows</h3><p id="auto-start-note" class="muted">Open quietly in the tray when you sign in, so the shortcut is ready.</p></div>
+              <label class="switch"><input id="auto-start" type="checkbox" aria-label="Start with Windows"><span></span></label>
             </div>
           </div>
           <div class="group">
@@ -372,7 +372,7 @@
                 <button id="about-check" class="secondary-button" type="button">Check for updates</button>
               </div>
             </div>
-            <div class="row"><div><h3>Automatic updates</h3><p class="muted">Updates download in the background and install the next time you step away from your computer, or when you choose Restart.</p></div></div>
+            <div class="row"><div><h3>Automatic updates</h3><p class="muted">Local Whisper checks every 30 minutes and whenever you open it. Updates download in the background, then a button appears in the top-right corner. They install the next time you step away from your computer, or straight away when you choose Restart.</p></div></div>
           </div>
           <div class="group">
             <div class="row">

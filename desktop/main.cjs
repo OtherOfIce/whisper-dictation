@@ -398,7 +398,7 @@ else {
       return send(method, method === 'finish' ? { fromOverlay: true } : {});
     }
     switch (method) {
-      case 'initial': return { history, settings, balance, gatewayBalance, state, historyError, skippedHistory: historyStore.skipped, dictionarySync: accountStatus(), stats: getWordStats(history), costs: currentCosts(), update: updater.status, version: app.getVersion(), engineOnline: testMode || (!!engine && engine.exitCode === null && !engine.killed && Object.keys(settings).length > 0), learnedTerms: [...learnedTerms] };
+      case 'initial': return { history, settings, balance, gatewayBalance, state, historyError, skippedHistory: historyStore.skipped, dictionarySync: accountStatus(), stats: getWordStats(history), costs: currentCosts(), update: updater.status, autoStart: autoStartStatus(), version: app.getVersion(), engineOnline: testMode || (!!engine && engine.exitCode === null && !engine.killed && Object.keys(settings).length > 0), learnedTerms: [...learnedTerms] };
       case 'microphones': return testMode ? settings.microphones || [] : send('microphones');
       case 'captureShortcut':
         if (typeof params?.enabled !== 'boolean') throw new Error('Invalid shortcut capture.');
@@ -455,6 +455,9 @@ else {
       case 'appInfo': return { version: app.getVersion(), update: updater.status, logFolder: path.dirname(logFile()) };
       case 'checkForUpdates': return updater.check();
       case 'installUpdate': return installUpdate();
+      case 'setAutoStart':
+        if (!params || typeof params.enabled !== 'boolean') throw new Error('Invalid setting.');
+        return setAutoStart(params.enabled);
       case 'restartEngine': restartEngine(); return true;
       case 'openLogs': return shell.openPath(path.dirname(logFile()));
       case 'refreshCredits': return refreshCredits();
@@ -608,9 +611,35 @@ else {
   }
   updater.on('status', status => {
     broadcast({ type: 'update', update: status }); updateTrayMenu();
-    if (status.state === 'ready' && !updateNotified) { updateNotified = true; if (!main?.isVisible()) notify(`Local Whisper ${status.version} is ready. It installs by itself when you step away, or restart now from the tray.`); }
+    if (status.state === 'ready' && !updateNotified) {
+      updateNotified = true;
+      tray?.setToolTip(`Local Whisper: update ${status.version} ready`);
+      if (testMode || main?.isFocused()) return; // the titlebar button shows it
+      const note = new Notification({ title: `Local Whisper ${status.version} is ready`, body: 'It installs by itself when you step away. Restart now to update straight away.', actions: [{ type: 'button', text: 'Restart now' }] });
+      note.on('action', () => installUpdate().catch(error => notify(error.message)));
+      note.on('click', () => showMain());
+      note.show();
+    }
   });
   let updateNotified = false;
+
+  // Start with Windows. The Run entry passes --startup so the app opens quietly in the tray.
+  // Development builds would register electron.exe, so only an installed copy offers it.
+  const loginItemOptions = { args: ['--startup'] };
+  let testAutoStart = false;
+  function autoStartStatus() {
+    if (testMode) return { supported: true, enabled: testAutoStart };
+    if (!app.isPackaged || process.platform !== 'win32') return { supported: false, enabled: false };
+    const login = app.getLoginItemSettings(loginItemOptions);
+    // Turned off in Task Manager's Startup apps counts as off.
+    return { supported: true, enabled: login.openAtLogin && login.executableWillLaunchAtLogin !== false };
+  }
+  function setAutoStart(enabled) {
+    if (testMode) { testAutoStart = enabled; return autoStartStatus(); }
+    if (!autoStartStatus().supported) throw new Error('Start with Windows is only available in the installed app.');
+    app.setLoginItemSettings({ ...loginItemOptions, openAtLogin: enabled, enabled });
+    return autoStartStatus();
+  }
   app.whenReady().then(async () => {
     if (!testMode) { await account.load(); await dictionarySync.load(); await itemSync.load(); await loadLearned(); }
     if (!testMode) {
@@ -652,7 +681,10 @@ else {
         if (updater.status.state === 'ready' && state.mode === 'Idle' && Date.now() - lastDictationAt > 180000 && !main.isFocused() && powerMonitor.getSystemIdleTime() >= 300) installUpdate(true);
       }, 60000).unref();
       setInterval(() => { if (main.isVisible()) { refreshCredits(); broadcastStats(); } }, 60000).unref();
-      main.on('focus', () => { if (state.mode === 'Idle' && Date.now() - lastFocusSync > 30000) { lastFocusSync = Date.now(); syncAccount().catch(() => {}); } });
+      main.on('focus', () => {
+        updater.checkIfStale();
+        if (state.mode === 'Idle' && Date.now() - lastFocusSync > 30000) { lastFocusSync = Date.now(); syncAccount().catch(() => {}); }
+      });
     }
     if (!startHidden) main.show();
     if (testMode) await require('./tests/ui-smoke.cjs').run({ main, overlay: () => overlay, learning, app, engineEvent, testOverlayActions, updater });

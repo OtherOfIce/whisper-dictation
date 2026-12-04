@@ -6,7 +6,9 @@ function isInstalledWindowsApp(app, { platform = process.platform, exePath = pro
   return platform === 'win32' && app.isPackaged && existsSync(path.join(path.dirname(exePath), 'Uninstall LocalWhisper.exe'));
 }
 
-const CHECK_INTERVAL = 2 * 60 * 60 * 1000;
+const CHECK_INTERVAL = 30 * 60 * 1000;
+// Opening the window checks again when the last check is older than this.
+const STALE_AFTER = 10 * 60 * 1000;
 
 // Downloads updates in the background and reports one status the UI can show:
 //   unsupported | idle | checking | downloading | ready | error
@@ -37,6 +39,10 @@ class Updater extends EventEmitter {
   check() {
     if (!this.supported || !this.autoUpdater || ['checking', 'downloading', 'ready'].includes(this.status.state)) return Promise.resolve(this.status);
     return this.autoUpdater.checkForUpdates().then(() => this.status, () => this.status);
+  }
+  checkIfStale(maxAge = STALE_AFTER) {
+    if (Date.now() - (this.status.checkedAt || 0) < maxAge) return Promise.resolve(this.status);
+    return this.check();
   }
   // Quits (through the app's normal shutdown, which saves history and stops the engine) and installs silently,
   // then starts the new version.

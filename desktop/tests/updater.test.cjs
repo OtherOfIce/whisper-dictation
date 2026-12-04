@@ -34,6 +34,12 @@ test('reports download progress and installs only a downloaded update', async ()
   assert.equal(updater.install(), true);
   assert.deepEqual(fake.installs, [[true, true]]);
   assert.deepEqual(seen, ['checking', 'downloading', 'downloading', 'ready']);
+  const fresh = new Updater({ getVersion: () => '0.4.1', isPackaged: true }, { updater: fake, supported: true });
+  fresh.autoUpdater = fake;
+  fresh.status.checkedAt = Date.now();
+  await fresh.checkIfStale(); assert.equal(fake.checks, 0, 'a recent check is not repeated');
+  fresh.status.checkedAt = Date.now() - 11 * 60 * 1000;
+  await fresh.checkIfStale(); assert.equal(fake.checks, 1, 'a stale check runs again');
   const unsupported = new Updater({ getVersion: () => '0.4.1', isPackaged: false });
   assert.equal(unsupported.status.state, 'unsupported');
 });

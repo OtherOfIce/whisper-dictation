@@ -100,6 +100,11 @@ exports.run = async ({ main, overlay: currentOverlay, learning, app, engineEvent
   assert.match(await text('shortcut-description'), /Hold/);
   await click('#lock-mode'); await wait(100);
   assert.equal((await settings()).lockMode, true);
+  assert.equal(await evaluate('document.getElementById("auto-start").checked'), false);
+  await click('#auto-start'); await wait(100);
+  assert.deepEqual(await evaluate("window.whisper.call('initial').then(i => i.autoStart)"), { supported: true, enabled: true });
+  await click('#auto-start'); await wait(100);
+  assert.equal(await evaluate('document.getElementById("auto-start").checked'), false);
   await click('#rebind-shortcut'); await wait(50);
   engineEvent({ type: 'shortcutCaptured', shortcut: { modifiers: 6, key: 68 } }); await wait(150);
   assert.deepEqual((await settings()).shortcut, { modifiers: 6, key: 68 });
@@ -156,11 +161,15 @@ exports.run = async ({ main, overlay: currentOverlay, learning, app, engineEvent
   await click('#sync-sign-out'); await wait(150);
   assert.equal(await visible('sync-off'), true);
 
-  // Updates: a downloaded update shows in the sidebar and in About.
+  // Updates: a download shows in the titlebar corner, and a downloaded update there and in About.
   await click('[data-tab=about]'); await wait(50);
-  assert.equal(await visible('update-card'), false);
+  assert.equal(await visible('update-pill'), false);
+  updater.set({ state: 'downloading', version: '9.9.9', progress: 42 }); await wait(100);
+  assert.equal(await visible('update-pill'), true);
+  assert.match(await text('update-pill'), /42%/);
   updater.set({ state: 'ready', version: '9.9.9', progress: 100 }); await wait(100);
-  assert.equal(await visible('update-card'), true);
+  assert.equal(await visible('update-pill'), true);
+  assert.match(await text('update-pill'), /Restart to update/);
   assert.equal(await visible('about-install'), true);
   assert.match(await text('update-status'), /9\.9\.9 is ready/);
   await shot('settings-about');
