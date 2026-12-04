@@ -23,6 +23,8 @@ internal sealed class StreamingSession : ITranscriptionSession
     public int Failed => Failure is null ? 0 : 1;
     public string? LastError => Failure?.Message;
     public Exception? Failure => Volatile.Read(ref failure);
+    public string? Interim => protocol.Interim;
+    public event Action<string>? InterimChanged { add => protocol.InterimChanged += value; remove => protocol.InterimChanged -= value; }
 
     internal StreamingSession(IStreamingProtocol protocol, SessionMetrics metrics, CancellationToken token,
         Func<IStreamingTransport>? transportFactory = null, long queueLimit = 32000 * 30,

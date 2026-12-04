@@ -42,6 +42,7 @@ internal static class StreamingChecks
                 check(socket.Protocols.SequenceEqual(["ai-gateway-transcription.v1", "ai-gateway-auth.test-only"]), "Gateway uses the verified authentication subprotocols");
                 check(socket.Uri?.Host == "ai-gateway.vercel.sh" && socket.Uri.Query.Contains("microsoft%2Fmai-transcribe-2-streaming"), "Gateway connects to the streaming model endpoint");
                 check(socket.TextFrames.First().Contains("transcription-stream.start") && socket.TextFrames.First().Contains("16000"), "Gateway sends its 16 kHz PCM start frame");
+                check(session.Interim == "Incorrect provisional text", "Gateway sessions expose the interim transcript separately from the completed one");
             }
         }
 

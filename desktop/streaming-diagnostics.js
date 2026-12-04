@@ -29,4 +29,16 @@ function streamingFacts(metrics, modelNames, formatDuration) {
   return facts;
 }
 
-if (typeof module !== 'undefined') module.exports = { streamingFacts };
+// Speculative cleanup on MAI's interim text. Counts and timings only.
+function speculationFacts(metrics, formatDuration) {
+  const speculation = metrics.speculation;
+  if (!speculation) return [];
+  const requests = `${speculation.requests} ${speculation.requests === 1 ? 'request' : 'requests'}`;
+  if (!speculation.hit) return [['Speculative cleanup', speculation.requests ? `Missed · ${requests}` : 'No interim text at Stop']];
+  const facts = [['Speculative cleanup', `Used · ${requests}`]];
+  if (speculation.matchedAfterStopMs != null) facts.push(['Matching interim', `${formatDuration(Math.max(0, speculation.matchedAfterStopMs))} after Stop`]);
+  if (speculation.savedMs != null) facts.push(['Speculation saved', `≈ ${formatDuration(speculation.savedMs)}`]);
+  return facts;
+}
+
+if (typeof module !== 'undefined') module.exports = { streamingFacts, speculationFacts };

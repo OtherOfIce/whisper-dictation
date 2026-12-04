@@ -272,8 +272,8 @@ async function renderPerformance() {
     $('timing-note').textContent = $('include-recording').checked ? 'Full session, including speaking time and clipboard cleanup.' : `Speaking time and clipboard cleanup are excluded.${chart.completedEarly ? ` ${chart.completedEarly} stages finished before you stopped.` : ''}`;
     const facts = [...pipelineFacts(metrics), ['Audio length', `${Number(metrics.audioSeconds || 0).toFixed(1)} s`], ['Request size', `${((metrics.requestBytes || 0) / 1024).toFixed(0)} KB`]];
     if (metrics.firstTranscriptMs != null) facts.push(['First transcript', formatDuration(metrics.firstTranscriptMs)]);
-    facts.push(...streamingFacts(metrics, modelNames, formatDuration));
-    for (const hedge of metrics.hedges ?? []) facts.push(['Hedge', hedge.savedMs != null ? `saved ≈ ${formatDuration(hedge.savedMs)}` : `fired after ${formatDuration(hedge.cutoffMs)}`]);
+    facts.push(...streamingFacts(metrics, modelNames, formatDuration), ...speculationFacts(metrics, formatDuration));
+    for (const hedge of metrics.hedges ?? []) facts.push([hedge.stage === 'Cleanup' ? 'Cleanup hedge' : 'Hedge', hedge.savedMs != null ? `saved ≈ ${formatDuration(hedge.savedMs)}` : `fired after ${formatDuration(hedge.cutoffMs)}`]);
     const requests = metrics.parallelRequests?.length ? metrics.parallelRequests : (metrics.requests ?? []);
     requests.forEach((request, index) => facts.push([`Request ${request.attempt ?? index + 1}${request.selected ? ' · used' : ''}`, `${modelNames[request.model] || request.model} · ${formatDuration(request.durationMs)} · ${request.outcome}`]));
     for (const fallback of metrics.fallbacks ?? []) facts.push(['Fallback from', `${modelNames[fallback.model] || fallback.model}: ${fallback.error}`]);

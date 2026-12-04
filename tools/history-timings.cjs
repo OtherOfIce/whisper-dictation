@@ -39,6 +39,23 @@ if (!process.versions.electron) {
       [stage, records.length ? 100 * records.reduce((sum, r) => sum + r[`${stage}Ms`], 0)
         / records.reduce((sum, r) => sum + r.totalMs, 0) : null]))
   });
+  // Speculative DeepSeek cleanup on MAI's interim text (counts and timings only).
+  const speculation = records => {
+    const tried = records.filter(r => r.speculation);
+    const hits = tried.filter(r => r.speculation.hit), misses = tried.filter(r => !r.speculation.hit);
+    const withRequests = tried.filter(r => r.speculation.requests > 0);
+    const values = (list, read) => list.map(read).filter(Number.isFinite);
+    return {
+      sessions: tried.length, hits: hits.length, misses: misses.length,
+      hitRatePct: tried.length ? 100 * hits.length / tried.length : null,
+      hitRateWithRequestsPct: withRequests.length ? 100 * hits.length / withRequests.length : null,
+      requests: { mean: mean(tried.map(r => r.speculation.requests)), median: median(tried.map(r => r.speculation.requests)) },
+      matchedAfterStopMs: { mean: mean(values(hits, r => r.speculation.matchedAfterStopMs)), median: median(values(hits, r => r.speculation.matchedAfterStopMs)) },
+      estimatedSavedMs: { mean: mean(values(hits, r => r.speculation.savedMs)), median: median(values(hits, r => r.speculation.savedMs)) },
+      stopToPasteMs: Object.fromEntries([['hit', hits], ['miss', misses]].map(([name, list]) =>
+        [name, { count: list.length, mean: mean(list.map(r => r.totalMs)), median: median(list.map(r => r.totalMs)) }]))
+    };
+  };
   async function main() {
     const userData = path.resolve(option('--user-data') ?? path.join(process.env.APPDATA, 'Local Whisper'));
     app.setPath('userData', userData);
@@ -81,7 +98,7 @@ if (!process.versions.electron) {
           cleanupPct: cleanupMs / totalMs * 100, otherPct: Math.max(0, otherMs) / totalMs * 100,
           transcriptionOfTwoStagesPct: transcriptionMs / two * 100, cleanupOfTwoStagesPct: cleanupMs / two * 100,
           model: metrics.transcriptionModel ?? 'unknown', cleanupMode: metrics.cleanupMode ?? 'unknown',
-          hasCleanup: cleanup.length > 0 });
+          hasCleanup: cleanup.length > 0, speculation: metrics.speculation ?? null });
       }
     } finally { database.close(); }
     const groups = {};
@@ -91,7 +108,7 @@ if (!process.versions.electron) {
     }
     console.log(JSON.stringify({ from: start.toISOString(), to: end.toISOString(), databaseRows: rows.length,
       outcomes, excluded, all: summarize(records), withCleanup: summarize(records.filter(r => r.hasCleanup)),
-      withoutCleanup: summarize(records.filter(r => !r.hasCleanup)),
+      withoutCleanup: summarize(records.filter(r => !r.hasCleanup)), speculation: speculation(records),
       byModelAndCleanup: Object.fromEntries(Object.entries(groups).map(([key, values]) => [key, summarize(values)])) }, null, 2));
     app.quit();
   }

@@ -4,7 +4,12 @@ namespace LocalWhisper;
 
 public sealed record TimingRow(string Name, double StartMs, double DurationMs, bool Running);
 public sealed record CostRow(string Category, string Model, decimal Amount);
-public sealed record HedgeEvent(double CutoffMs, int WinnerAttempt, double WinnerMs, double? LoserMs, double? SavedMs);
+public sealed record HedgeEvent(double CutoffMs, int WinnerAttempt, double WinnerMs, double? LoserMs, double? SavedMs)
+{
+    public string Stage { get; init; } = "Transcription";
+}
+// Counts and timings only: the speculated interim text is never stored.
+public sealed record SpeculationEvent(bool Hit, int Requests, double? MatchedAfterStopMs, double? SavedMs);
 public sealed record ParallelRequestEvent(string RaceId, int Attempt, string Model, double DurationMs, string Outcome, bool Selected);
 public sealed record RequestEvent(string Model, double DurationMs, string Outcome);
 public sealed record FallbackEvent(string Model, string Error);
@@ -27,6 +32,7 @@ public sealed record MetricsSnapshot(DateTime Started, string Outcome, double Au
 {
     public double? FirstTranscriptMs { get; init; }
     public StreamingAttempt[] StreamingAttempts { get; init; } = [];
+    public SpeculationEvent? Speculation { get; init; }
 }
 
 public sealed class SessionMetrics
@@ -44,6 +50,7 @@ public sealed class SessionMetrics
     private readonly DateTime started = DateTime.Now;
     private double? stopMs, pasteMs;
     private double? firstTranscriptMs;
+    private SpeculationEvent? speculation;
     private double audioSeconds, maxUiGap;
     private long audioBytes;
     private long requestBytes;
@@ -85,9 +92,24 @@ public sealed class SessionMetrics
                 streamingAttempts[attempt] = update(streamingAttempts[attempt]);
         }
     }
-    public void Hedge(double cutoffMs, int winnerAttempt, double winnerMs, double? loserMs, double? savedMs)
+    public void Hedge(double cutoffMs, int winnerAttempt, double winnerMs, double? loserMs, double? savedMs, string stage = "Transcription")
     {
-        lock (gate) hedges.Add(new(cutoffMs, winnerAttempt, winnerMs, loserMs, savedMs));
+        lock (gate) hedges.Add(new(cutoffMs, winnerAttempt, winnerMs, loserMs, savedMs) { Stage = stage });
+    }
+    // matchedMs is on this session's clock; it is stored relative to Stop.
+    public void Speculated(bool hit, int requests, double? matchedMs, double? savedMs)
+    {
+        lock (gate) speculation = new(hit, requests, matchedMs is { } at && stopMs is { } stop ? at - stop : null, savedMs);
+    }
+    // Speculative cleanup logs each request separately; only the one that was used joins the session.
+    internal void Absorb(SessionMetrics other)
+    {
+        var events = other.Snapshot();
+        lock (gate)
+        {
+            hedges.AddRange(events.Hedges); fallbacks.AddRange(events.Fallbacks);
+            parallelRequests.AddRange(events.ParallelRequests); requests.AddRange(events.Requests); costs.AddRange(events.Costs);
+        }
     }
     public void Fallback(string model, string error) { lock (gate) fallbacks.Add(new(model, error)); }
     public void ParallelRequest(ParallelRequestEvent request) { lock (gate) parallelRequests.Add(request); }
@@ -116,7 +138,7 @@ public sealed class SessionMetrics
             Math.Max(finishedMs ?? ElapsedMs, stages.Count == 0 ? 0 : stages.Max(s => s.End ?? ElapsedMs)), stopMs, pasteMs, maxUiGap,
             stages.Select(s => new TimingRow(s.Name, s.Start, (s.End ?? ElapsedMs) - s.Start, s.End is null)).ToArray(), costs.ToArray(), hedges.ToArray(),
             TranscriptionModel, CleanupMode, RequestedTranscriptionModel, fallbacks.ToArray(), parallelRequests.ToArray(), requests.ToArray())
-        { FirstTranscriptMs = firstTranscriptMs, StreamingAttempts = streamingAttempts.ToArray() };
+        { FirstTranscriptMs = firstTranscriptMs, StreamingAttempts = streamingAttempts.ToArray(), Speculation = speculation };
     }
     private sealed class Stage(SessionMetrics owner, string name, double start) : IDisposable
     {

@@ -31,6 +31,8 @@ Only `Pasted` outcomes with valid stop and paste timestamps enter the summary. S
 - `otherMs` is the remaining stop-to-paste time, principally paste work and waits between stages.
 - Speaking time and clipboard restoration after paste are excluded.
 
+With MAI streaming and DeepSeek cleanup, cleanup is speculatively started on the interim transcript from Stop onwards, up to three requests per dictation. A request is used only when its input has the same words as the final transcript after lowercasing and removing punctuation. `cleanupMs` then covers only the wait after the final transcript arrived. The `speculation` summary reports the hit rate over sessions that recorded speculation, the hit rate over sessions where at least one request started, the request count, how long after Stop the matching interim arrived, the estimated saving, and stop-to-paste for hits and misses separately. The saving estimate is the shorter of the matching request's duration and how long it had been running when the final transcript arrived. Metrics hold only booleans, counts and milliseconds, never interim text.
+
 Do not sum `Transcribe audio` rows. MAI race requests overlap, and the losing request can continue after cleanup begins or after paste. Streaming and pause chunks can run while the user speaks. Elapsed stage boundaries avoid double counting that background work.
 
 ## Streaming diagnostics

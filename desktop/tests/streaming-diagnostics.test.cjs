@@ -63,3 +63,13 @@ test('live diagnostics tolerate missing Stop and end-of-stream timestamps', () =
   assert(!('Stream 1 final wait' in rows));
   assert(!('Stream 1 time without text' in rows));
 });
+
+test('speculative cleanup reports hits, misses and saved time without transcript text', () => {
+  const { speculationFacts } = require('../streaming-diagnostics.js');
+  const rows = metrics => Object.fromEntries(speculationFacts(metrics, duration));
+  assert.deepEqual(speculationFacts({}, duration), []);
+  assert.deepEqual(rows({ speculation: { hit: true, requests: 2, matchedAfterStopMs: 120, savedMs: 310 } }),
+    { 'Speculative cleanup': 'Used · 2 requests', 'Matching interim': '120 ms after Stop', 'Speculation saved': '≈ 310 ms' });
+  assert.deepEqual(rows({ speculation: { hit: false, requests: 3 } }), { 'Speculative cleanup': 'Missed · 3 requests' });
+  assert.deepEqual(rows({ speculation: { hit: false, requests: 0 } }), { 'Speculative cleanup': 'No interim text at Stop' });
+});
