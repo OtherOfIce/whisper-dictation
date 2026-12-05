@@ -587,6 +587,8 @@ public class LatinIME extends InputMethodService implements
             return new InsertionContext(before == null ? "" : before.toString(),
                     selected == null ? "" : selected.toString(), after == null ? "" : after.toString());
         });
+        mWhisperManager.setOnMessage(message ->
+                mSuggestionStripView != null && mSuggestionStripView.showVoiceMessage(message));
         mWhisperManager.setOnStateChanged(state -> {
             if (mSuggestionStripView != null) {
                 mSuggestionStripView.updateWhisperState(state);

@@ -35,7 +35,7 @@ import kotlin.math.sin
  */
 @SuppressLint("ViewConstructor")
 class VoiceBarView(context: Context) : View(context) {
-    enum class Mode { HIDDEN, LISTENING, PROCESSING }
+    enum class Mode { HIDDEN, LISTENING, PROCESSING, MESSAGE }
 
     var controller: VoiceInputController? = null
     var mode = Mode.HIDDEN
@@ -61,6 +61,10 @@ class VoiceBarView(context: Context) : View(context) {
     private val cancelIcon: Drawable = ContextCompat.getDrawable(context, R.drawable.ic_close_rounded)!!.mutate()
     private val micIcon: Drawable = ContextCompat.getDrawable(context, R.drawable.sym_keyboard_voice_rounded)!!.mutate()
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(16f) }
+    private val messagePaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(15f) }
+    private var message = ""
+    private var messageLayout: android.text.StaticLayout? = null
+    private val hideMessage = Runnable { if (mode == Mode.MESSAGE) { mode = Mode.HIDDEN; fadeOut() } }
     private var shownSource: String? = null
     private var shownLine = ""
     private val wavePath = Path()
@@ -90,6 +94,8 @@ class VoiceBarView(context: Context) : View(context) {
         cancelIcon.colorFilter = PorterDuffColorFilter(text, PorterDuff.Mode.SRC_IN)
         micIcon.colorFilter = PorterDuffColorFilter(cancelFill, PorterDuff.Mode.SRC_IN)
         textPaint.color = text
+        messagePaint.color = text
+        messageLayout = null
         // A soft halo in the strip colour keeps the words readable over the dots.
         textPaint.setShadowLayer(dp(5f), 0f, 0f, backdrop)
         shownSource = null
@@ -98,18 +104,21 @@ class VoiceBarView(context: Context) : View(context) {
     }
 
     fun show(newMode: Mode) {
-        if (newMode == mode) return
-        val wasHidden = mode == Mode.HIDDEN
+        if (newMode == mode || newMode == Mode.MESSAGE) return
+        // A message stays up for its own time even though dictation has ended.
+        if (newMode == Mode.HIDDEN && mode == Mode.MESSAGE) return
+        removeCallbacks(hideMessage)
+        val wasHidden = mode == Mode.HIDDEN || mode == Mode.MESSAGE
+        val wasMessage = mode == Mode.MESSAGE
         mode = newMode
         animate().cancel()
         if (newMode == Mode.HIDDEN) {
-            pressedButton = NONE
-            animate().alpha(0f).setDuration(FADE_OUT_MS).withEndAction { if (mode == Mode.HIDDEN) visibility = GONE }.start()
+            fadeOut()
             return
         }
         if (wasHidden) {
-            if (visibility != VISIBLE) {
-                alpha = 0f
+            if (visibility != VISIBLE || wasMessage) {
+                if (!wasMessage) alpha = 0f
                 presence = 0f
                 level = 0f
                 startMs = SystemClock.uptimeMillis()
@@ -120,6 +129,41 @@ class VoiceBarView(context: Context) : View(context) {
         contentDescription = if (newMode == Mode.LISTENING) "Listening. Finish on the right, cancel on the left." else "Transcribing"
         lastFrameMs = SystemClock.uptimeMillis()
         postInvalidateOnAnimation()
+    }
+
+    /** Shows a short message across the strip for a few seconds; a tap dismisses it. */
+    fun showMessage(text: String) {
+        removeCallbacks(hideMessage)
+        message = text
+        messageLayout = null
+        mode = Mode.MESSAGE
+        pressedButton = NONE
+        animate().cancel()
+        visibility = VISIBLE
+        animate().alpha(1f).setDuration(FADE_IN_MS).start()
+        contentDescription = text
+        announceForAccessibility(text)
+        postDelayed(hideMessage, MESSAGE_MS + 40L * text.length)
+        invalidate()
+    }
+
+    private fun fadeOut() {
+        pressedButton = NONE
+        animate().alpha(0f).setDuration(FADE_OUT_MS).withEndAction { if (mode == Mode.HIDDEN) visibility = GONE }.start()
+    }
+
+    private fun drawMessage(canvas: Canvas, w: Float, h: Float) {
+        val width = (w - dp(32f)).toInt().coerceAtLeast(1)
+        val layout = messageLayout?.takeIf { it.width == width } ?: (if (android.os.Build.VERSION.SDK_INT >= 23)
+            android.text.StaticLayout.Builder.obtain(message, 0, message.length, messagePaint, width)
+                .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER)
+                .setMaxLines(2).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
+        else @Suppress("DEPRECATION") android.text.StaticLayout(message, messagePaint, width,
+            android.text.Layout.Alignment.ALIGN_CENTER, 1f, 0f, false)).also { messageLayout = it }
+        canvas.save()
+        canvas.translate(dp(16f), (h - layout.height) / 2)
+        layout.draw(canvas)
+        canvas.restore()
     }
 
     private val buttonRadius get() = min(height * 0.4f, dp(19f))
@@ -142,6 +186,7 @@ class VoiceBarView(context: Context) : View(context) {
         presence += ((if (mode == Mode.HIDDEN) 0f else 1f) - presence) * (1f - exp(-dt * 9f))
 
         canvas.drawColor(backdrop)
+        if (mode == Mode.MESSAGE) { drawMessage(canvas, w, h); return }
         drawWave(canvas, w, h, t)
         drawLiveText(canvas, h)
         drawButtons(canvas, h, t)
@@ -243,7 +288,7 @@ class VoiceBarView(context: Context) : View(context) {
         micIcon.setBounds((micX - iconHalf).toInt(), (cy - iconHalf).toInt(), (micX + iconHalf).toInt(), (cy + iconHalf).toInt())
         micIcon.draw(canvas)
         if (mode == Mode.PROCESSING) {
-            ringPaint.color = wave
+            ringPaint.color = ColorUtils.blendARGB(wave, micFill, 0.35f)
             val r = radius + dp(3f)
             arcBounds.set(micX - r, cy - r, micX + r, cy + r)
             canvas.drawArc(arcBounds, (t * 360f) % 360f, 100f, false, ringPaint)
@@ -263,6 +308,10 @@ class VoiceBarView(context: Context) : View(context) {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (mode == Mode.HIDDEN) return false
+        if (mode == Mode.MESSAGE) {
+            if (event.actionMasked == MotionEvent.ACTION_UP) { removeCallbacks(hideMessage); hideMessage.run(); performClick() }
+            return true
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> { pressedButton = buttonAt(event.x, event.y); invalidate() }
             MotionEvent.ACTION_UP -> {
@@ -294,5 +343,6 @@ class VoiceBarView(context: Context) : View(context) {
         const val MIC = 2
         const val FADE_IN_MS = 120L
         const val FADE_OUT_MS = 160L
+        const val MESSAGE_MS = 2_200L
     }
 }

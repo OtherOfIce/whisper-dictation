@@ -325,7 +325,8 @@ f""", // no newline at the end
     }
 
     @Test fun emojiKey() {
-        assertIsExpected("""[[{ "label": "emoji" }]]""", Expected(KeyCode.EMOJI, icon = "emoji", background = Key.BACKGROUND_TYPE_FUNCTIONAL))
+        // Drawn like a letter key, as in Gboard.
+        assertIsExpected("""[[{ "label": "emoji" }]]""", Expected(KeyCode.EMOJI, icon = "emoji", background = Key.BACKGROUND_TYPE_NORMAL))
     }
 
     @Test fun invalidKeys() {

@@ -213,6 +213,13 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
+    /** Shows a voice input message in the strip. Returns false when the strip is not on screen. */
+    fun showVoiceMessage(text: String): Boolean {
+        if (!isShown) return false
+        voiceBar.showMessage(text)
+        return true
+    }
+
     fun setVoiceController(controller: helium314.keyboard.latin.whisper.VoiceInputController?) {
         voiceBar.controller = controller
     }
@@ -538,7 +545,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
                 helium314.keyboard.latin.whisper.WhisperManager.RecordingState.CLEANING ->
                     VoiceKeyStateBackground.show(voiceKey, Color.parseColor("#CFBFE2"))
                 helium314.keyboard.latin.whisper.WhisperManager.RecordingState.RETRY_READY ->
-                    VoiceKeyStateBackground.show(voiceKey, Color.parseColor("#B00020"))
+                    VoiceKeyStateBackground.show(voiceKey, Color.parseColor("#F2B8B5")) // soft error tone: a saved recording waits for a retry
                 helium314.keyboard.latin.whisper.WhisperManager.RecordingState.IDLE -> {
                     VoiceKeyStateBackground.clear(voiceKey)
                     if (voiceKey.parent === toolbar && voiceIsQuickPinned) {

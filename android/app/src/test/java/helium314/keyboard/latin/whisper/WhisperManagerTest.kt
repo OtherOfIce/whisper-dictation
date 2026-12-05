@@ -34,6 +34,7 @@ class WhisperManagerTest {
         `when`(credentials.hasKey()).thenReturn(true)
         `when`(credentials.isAvailable()).thenReturn(true)
         `when`(recorder.start()).thenReturn(true)
+        `when`(recorder.peakLevel).thenReturn(0.6f)
         shadowOf(context).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
     }
 
@@ -101,6 +102,26 @@ class WhisperManagerTest {
         assertEquals(WhisperManager.RecordingState.RETRY_READY, manager.recordingState)
         assertEquals(46L, WhisperManager.failedRecording(context).length())
         assertFalse(audio.exists())
+    }
+
+    @Test fun aMutedMicrophoneSkipsTranscriptionAndSaysSo() {
+        createManager(savedRecording = false)
+        val messages = mutableListOf<String>()
+        manager.onMessage = { messages.add(it); true }
+        val audio = File(context.cacheDir, "test-recording.wav").apply {
+            writeBytes(AudioRecordingSpec.wavHeader(2) + byteArrayOf(0, 0))
+        }
+        `when`(recorder.peakLevel).thenReturn(0f)
+        `when`(recorder.isActive).thenReturn(true)
+        `when`(recorder.stop()).thenAnswer {
+            `when`(recorder.isActive).thenReturn(false)
+            audio
+        }
+        manager.toggleRecording()
+        assertEquals(WhisperManager.RecordingState.IDLE, manager.recordingState)
+        assertFalse(WhisperManager.failedRecording(context).exists())
+        assertFalse(audio.exists())
+        assertTrue(messages.single().startsWith("Didn't hear anything"))
     }
 
     @Test fun retryWithoutCredentialsReturnsToIdle() {

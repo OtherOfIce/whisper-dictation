@@ -70,6 +70,8 @@ class WhisperManager @JvmOverloads constructor(
     override fun stopRecording() = releaseRecord()
     override fun cancelRecording() = cancelCurrent()
     override val liveText: String? get() = shownSession?.interim
+    /** Shows a short message to the user, normally in the voice bar. Returns false when it could not be shown. */
+    var onMessage: ((String) -> Boolean)? = null
     var onTranscriptionResult: ((TranscriptionResult) -> Unit)? = null
     var onStateChanged: ((RecordingState) -> Unit)? = null
     enum class RecordingState { IDLE, RECORDING, TRANSCRIBING, CLEANING, RETRY_READY }
@@ -94,13 +96,13 @@ class WhisperManager @JvmOverloads constructor(
             !credentials.hasKey() && streamingKey() == null -> "Add an OpenRouter API key in keyboard settings"
             else -> null
         }
-        if (message != null) { Toast.makeText(context, message, Toast.LENGTH_LONG).show(); return }
+        if (message != null) { notice(message); return }
         operationId++
         // Live MAI starts streaming as soon as recording does; the recording is still kept for fallback and retry.
         val session = streamingKey()?.let { key -> runCatching { streamingFactory(key, language()) }.getOrNull() }
         if (!recorder.start(session?.let { it::send })) {
             session?.cancel()
-            Toast.makeText(context, "Microphone unavailable", Toast.LENGTH_SHORT).show(); return
+            notice("Microphone unavailable"); return
         }
         liveSession = session
         shownSession = session
@@ -121,6 +123,14 @@ class WhisperManager @JvmOverloads constructor(
         tick()
         val file = recorder.stop()
         if (file == null) { DictationAudioService.stop(context); onStateChanged?.invoke(RecordingState.IDLE); return }
+        if (recorder.peakLevel < SILENCE_LEVEL) {
+            // Nothing above room noise: skip the requests (and their cost) and say so straight away.
+            file.delete(); liveSession?.cancel(); liveSession = null; shownSession = null; insertionContext = null
+            DictationAudioService.stop(context)
+            onStateChanged?.invoke(RecordingState.IDLE)
+            notice("Didn't hear anything. Check the microphone isn't muted or blocked.")
+            return
+        }
         recordingFile = file
         val session = liveSession; liveSession = null
         startTranscription(file, false, session)
@@ -135,7 +145,7 @@ class WhisperManager @JvmOverloads constructor(
 
     private fun retryFailed() {
         if (secureInput) {
-            Toast.makeText(context, "Voice input is disabled for secure fields", Toast.LENGTH_LONG).show()
+            notice("Voice input is disabled for secure fields")
             return
         }
         operationId++
@@ -157,7 +167,7 @@ class WhisperManager @JvmOverloads constructor(
                 recordingFile = null
             }
             DictationAudioService.stop(context)
-            Toast.makeText(context, "Add an OpenRouter API key to retry", Toast.LENGTH_LONG).show()
+            notice("Add an OpenRouter API key to retry")
             onStateChanged?.invoke(recordingState)
             return
         }
@@ -165,7 +175,7 @@ class WhisperManager @JvmOverloads constructor(
         val language = language()
         val transcriptionModel = selectedModel()
         val dictionary = DictionaryLimits.validate(prefs.getString(Settings.PREF_WHISPER_DICTIONARY, "").orEmpty())
-        if (dictionary.error != null) Toast.makeText(context, "Preferred terms are invalid; continuing without hints", Toast.LENGTH_LONG).show()
+        if (dictionary.error != null) notice("Preferred terms are invalid; continuing without hints")
         val keywords = dictionary.keywords
         val raceMai = prefs.getBoolean(PREF_RACE_MAI, true)
         val cleanupGatewayKey = gatewayCredentials.load()?.takeIf { it.isNotBlank() }
@@ -208,6 +218,12 @@ class WhisperManager @JvmOverloads constructor(
                 ensureActive()
                 val raw = transcribe(file, apiKey, gatewayKey, live, language, keywords, transcriptionModel, raceMai, route)
                 rawTranscript = raw
+                if (raw.isBlank()) {
+                    // The provider heard no words. Nothing to insert or retry.
+                    outcome = "Nothing heard"; succeeded = true
+                    if (operationId == requestOperation) notice("Didn't catch any words")
+                    return@launch
+                }
                 if (cleanup) {
                     cleaning = true
                     onStateChanged?.invoke(RecordingState.CLEANING)
@@ -219,7 +235,7 @@ class WhisperManager @JvmOverloads constructor(
                     if (error is CancellationException) throw error
                     Log.w(TAG, "Cleanup failed; inserting original transcript", error)
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(context, "Cleanup failed; using original transcript", Toast.LENGTH_SHORT).show()
+                        notice("Cleanup failed; using original transcript")
                     }
                     raw
                 } else raw
@@ -239,7 +255,7 @@ class WhisperManager @JvmOverloads constructor(
                     val message = if (failedRecording.isFile)
                         "Transcription failed. Tap to retry; tap again to cancel and record again."
                     else "Transcription failed. Tap the microphone to record again."
-                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    notice(message)
                 }
             } finally {
                 speculation?.cancel()
@@ -291,7 +307,7 @@ class WhisperManager @JvmOverloads constructor(
             if (file != failedRecording) file.copyTo(failedRecording, overwrite = true)
         } catch (error: Exception) {
             Log.e(TAG, "Could not retain failed recording", error)
-            Toast.makeText(context, "Could not save the failed recording", Toast.LENGTH_LONG).show()
+            notice("Could not save the failed recording")
         }
     }
 
@@ -308,7 +324,12 @@ class WhisperManager @JvmOverloads constructor(
         // An explicit microphone tap cancels the saved retry too. Lifecycle changes keep it.
         if (showMessage) failedRecording.delete()
         onStateChanged?.invoke(recordingState)
-        if (showMessage && wasActive) Toast.makeText(context, "Voice input cancelled", Toast.LENGTH_SHORT).show()
+        if (showMessage && wasActive) notice("Voice input cancelled")
+    }
+
+    // Toasts are easy to miss and can be blocked per app, so messages go to the voice bar whenever it is on screen.
+    private fun notice(message: String) {
+        if (onMessage?.invoke(message) != true) Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
 
     /** A short, crisp click like a key press, rather than a buzz. */
@@ -327,6 +348,8 @@ class WhisperManager @JvmOverloads constructor(
     companion object {
         const val PREF_RACE_MAI = "whisper_race_mai"
         const val PREF_LUNA_CLEANUP = "whisper_luna_cleanup"
+        /** Peak level below which the microphone is treated as muted or blocked (about -50 dBFS); a quiet room peaks far higher. */
+        const val SILENCE_LEVEL = 0.12f
         fun failedRecording(context: Context) = File(context.noBackupFilesDir, "failed-dictation.wav")
     }
 }

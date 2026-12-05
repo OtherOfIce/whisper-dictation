@@ -49,6 +49,16 @@ class GatewayStreamingTest {
     private fun session(language: String = "auto") =
         GatewayStreamingSession("vck_secret", language, url = server.url("/v4/ai/transcription-model").toString().replace("http", "ws"))
 
+    @Test fun anEmptyTranscriptMeansNothingWasSaid() = runBlocking {
+        reply = { socket, message ->
+            if (message.getString("type") == "transcription-stream.audio-done")
+                socket.send(JSONObject().put("type", "finish").put("text", "").toString())
+        }
+        val live = session()
+        live.send(ByteArray(1280), 1280)
+        assertEquals("", live.finish())
+    }
+
     @Test fun reportsLiveTextAsDeltasArrive() = runBlocking {
         val seen = CopyOnWriteArrayList<String>()
         reply = { socket, message ->

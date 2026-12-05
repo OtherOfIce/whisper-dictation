@@ -113,7 +113,8 @@ class GatewayStreamingSession(
                 val transcript = message.opt("text") as? String
                 when {
                     !synchronized(lock) { inputDone } -> fail(IOException("Streaming provider completed before all audio was sent."))
-                    transcript.isNullOrBlank() -> fail(IOException("Streaming provider returned no transcript."))
+                    transcript == null -> fail(IOException("Streaming provider returned no transcript."))
+                    // An empty transcript means nothing was said, as on the desktop; it is not a failure.
                     else -> result.complete(transcript.trim())
                 }
             }

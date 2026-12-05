@@ -30,6 +30,9 @@ class AudioRecorder(private val context: Context) {
     /** Loudness of the latest captured block, 0 (silence) to 1 (loud speech), for the voice animation. */
     @Volatile var level = 0f
         private set
+    /** The loudest block of the current or last recording, on the same 0..1 scale; used to skip silent recordings. */
+    @Volatile var peakLevel = 0f
+        private set
 
     @SuppressLint("MissingPermission")
     @Synchronized
@@ -79,6 +82,7 @@ class AudioRecorder(private val context: Context) {
             }
             recorder = audioRecord
             level = 0f
+            peakLevel = 0f
             captureStartedMs = SystemClock.elapsedRealtime()
             captureError = null
             captureInfo = JSONObject().put("source", "MIC").put("requestedSampleRate", AudioRecordingSpec.SAMPLE_RATE)
@@ -141,6 +145,8 @@ class AudioRecorder(private val context: Context) {
         captureInfo?.put("captureElapsedMs", SystemClock.elapsedRealtime() - captureStartedMs)
             ?.put("writerFinished", writer?.isAlive != true)
         captureError?.let { captureInfo?.put("readErrorType", it) }
+        captureInfo?.put("peakLevel", peakLevel.toDouble())
+        Log.i(TAG, "Recording peak level ${"%.3f".format(peakLevel)}")
         runCatching { current.release() }
     }
 
@@ -167,6 +173,7 @@ class AudioRecorder(private val context: Context) {
                     output.write(buffer, 0, read)
                     pcmBytes += read
                     level = levelOf(buffer, read)
+                    if (level > peakLevel) peakLevel = level
                     pcmListener?.let { listener -> runCatching { listener(buffer, read) } }
                 } else if (read != 0 && writerRunning) {
                     throw IllegalStateException("AudioRecord read failed: $read")

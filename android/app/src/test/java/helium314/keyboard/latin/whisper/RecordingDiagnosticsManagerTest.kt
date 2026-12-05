@@ -36,6 +36,7 @@ class RecordingDiagnosticsManagerTest {
         val bytes = AudioRecordingSpec.wavHeader(640) + ByteArray(640)
         val source = File(context.cacheDir, "diagnostic-test.wav").apply { writeBytes(bytes) }
         val recorder = mock(AudioRecorder::class.java)
+        `when`(recorder.peakLevel).thenReturn(0.6f)
         `when`(recorder.isActive).thenReturn(true)
         `when`(recorder.stop()).thenAnswer { `when`(recorder.isActive).thenReturn(false); source }
         val credentials = mock(SecureCredentialStore::class.java)
