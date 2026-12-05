@@ -25,6 +25,9 @@ import kotlin.coroutines.resumeWithException
 class OpenRouterClient(private val client: OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(10, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS)
     .writeTimeout(120, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build()) {
+    /** The shared HTTP client, so cleanup reuses the same connection pool (and any warmed-up connection). */
+    val http: OkHttpClient get() = client
+
 
     suspend fun transcribe(file: File, apiKey: String, language: String, keywords: List<String>,
                            transcriptionModel: String, raceMai: Boolean): String = withContext(Dispatchers.IO) {

@@ -39,6 +39,12 @@ class WhisperManager @JvmOverloads constructor(
     private var job: Job? = null
     private var recordingFile: File? = null
     private var liveSession: GatewayStreamingSession? = null
+    // The session whose live text the voice bar shows, from recording start until its transcript is inserted.
+    @Volatile private var shownSession: GatewayStreamingSession? = null
+    private val cleanupService = CleanupService(client.http)
+    private var insertionContext: InsertionContext? = null
+    /** Reads the text around the cursor; set by the IME. Returns null when it cannot be read. */
+    var contextProvider: (() -> InsertionContext?)? = null
     private val failedRecording = File(context.noBackupFilesDir, "failed-dictation.wav")
     private var operationId = 0L
     private var editorSessionToken = -1L
@@ -63,6 +69,7 @@ class WhisperManager @JvmOverloads constructor(
     override val inputLevel: Float get() = if (recorder.isActive) recorder.level else 0f
     override fun stopRecording() = releaseRecord()
     override fun cancelRecording() = cancelCurrent()
+    override val liveText: String? get() = shownSession?.interim
     var onTranscriptionResult: ((TranscriptionResult) -> Unit)? = null
     var onStateChanged: ((RecordingState) -> Unit)? = null
     enum class RecordingState { IDLE, RECORDING, TRANSCRIBING, CLEANING, RETRY_READY }
@@ -96,6 +103,14 @@ class WhisperManager @JvmOverloads constructor(
             Toast.makeText(context, "Microphone unavailable", Toast.LENGTH_SHORT).show(); return
         }
         liveSession = session
+        shownSession = session
+        val cleanupMode = CleanupMode.read(context.prefs())
+        insertionContext = null
+        if (cleanupMode != CleanupMode.OFF) {
+            // The cursor rarely moves while speaking, so read it now and have it ready the moment recording stops.
+            insertionContext = runCatching { contextProvider?.invoke() }.getOrNull()
+            cleanupService.warmUp(cleanupMode, gatewayCredentials.load()?.isNotBlank() == true)
+        }
         // Show the voice bar first: the media pause below can take a moment and the bar should feel instant.
         tick(); onStateChanged?.invoke(RecordingState.RECORDING)
         if (context.prefs().getBoolean(DictationAudioService.PREF_PAUSE_MEDIA, true)) DictationAudioService.start(context)
@@ -153,7 +168,22 @@ class WhisperManager @JvmOverloads constructor(
         if (dictionary.error != null) Toast.makeText(context, "Preferred terms are invalid; continuing without hints", Toast.LENGTH_LONG).show()
         val keywords = dictionary.keywords
         val raceMai = prefs.getBoolean(PREF_RACE_MAI, true)
-        val cleanup = prefs.getBoolean(PREF_LUNA_CLEANUP, false) && apiKey != null
+        val cleanupGatewayKey = gatewayCredentials.load()?.takeIf { it.isNotBlank() }
+        val cleanupMode = when (val chosen = CleanupMode.read(prefs)) {
+            CleanupMode.OFF -> CleanupMode.OFF
+            CleanupMode.DEEPSEEK -> if (cleanupGatewayKey != null) chosen else if (apiKey != null) CleanupMode.LUNA_FAST else CleanupMode.OFF
+            else -> if (apiKey != null) chosen else CleanupMode.OFF
+        }
+        val cleanup = cleanupMode != CleanupMode.OFF
+        val insertion = if (retry) runCatching { contextProvider?.invoke() }.getOrNull() else insertionContext
+        insertionContext = null
+        val cleanText: suspend (String) -> String = { input -> cleanupService.clean(cleanupMode, input, apiKey, cleanupGatewayKey, keywords, insertion) }
+        // Like the desktop: clean MAI's live text from the moment you stop, so the cleanup is often done by the
+        // time the final transcript arrives. It is used only when the words match the final ones.
+        val speculation = if (cleanupMode == CleanupMode.DEEPSEEK && live != null) SpeculativeCleanup(scope, cleanText).also { spec ->
+            live.onInterim = spec::offer
+            spec.offer(live.interim)
+        } else null
         val logStore = if (RecordingLogStore.enabled(context)) RecordingLogStore.forContext(context) else null
         val capture = if (retry) null else recorder.captureMetadata()
         transcribing = true; onStateChanged?.invoke(RecordingState.TRANSCRIBING)
@@ -170,7 +200,7 @@ class WhisperManager @JvmOverloads constructor(
                 if (logStore != null) withContext(NonCancellable + Dispatchers.IO) {
                     runCatching {
                         val metadata = JSONObject().put("requestedModel", transcriptionModel).put("language", language)
-                            .put("dictionaryTermCount", keywords.size).put("raceMai", raceMai).put("cleanupEnabled", cleanup).put("manualRetry", retry)
+                            .put("dictionaryTermCount", keywords.size).put("raceMai", raceMai).put("cleanupEnabled", cleanup).put("cleanupMode", cleanupMode.id).put("manualRetry", retry)
                         if (capture != null) metadata.put("capture", capture)
                         logId = logStore.begin(file, metadata)
                     }.onFailure { Log.w(TAG, "[DEBUG-audio] Could not save recording diagnostics") }
@@ -182,9 +212,12 @@ class WhisperManager @JvmOverloads constructor(
                     cleaning = true
                     onStateChanged?.invoke(RecordingState.CLEANING)
                 }
-                val text = if (cleanup) try { client.clean(raw, apiKey!!, keywords) } catch (error: Exception) {
+                val text = if (cleanup) try {
+                    if (speculation != null) speculation.cleanFinal(raw).also { route.put("speculativeCleanupHit", speculation.hit) }
+                    else cleanText(raw)
+                } catch (error: Exception) {
                     if (error is CancellationException) throw error
-                    Log.w(TAG, "Luna cleanup failed; inserting original transcript", error)
+                    Log.w(TAG, "Cleanup failed; inserting original transcript", error)
                     withContext(Dispatchers.Main) {
                         Toast.makeText(context, "Cleanup failed; using original transcript", Toast.LENGTH_SHORT).show()
                     }
@@ -209,6 +242,8 @@ class WhisperManager @JvmOverloads constructor(
                     Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 }
             } finally {
+                speculation?.cancel()
+                live?.onInterim = null
                 withContext(NonCancellable + Dispatchers.IO) {
                     logId?.let { id -> runCatching { logStore?.finish(id, outcome, rawTranscript, finalTranscript, SystemClock.elapsedRealtime() - started, errorType, route) }
                         .onFailure { Log.w(TAG, "[DEBUG-audio] Could not finish recording diagnostics") } }
@@ -219,6 +254,7 @@ class WhisperManager @JvmOverloads constructor(
                 if (operationId == requestOperation) {
                     DictationAudioService.stop(context)
                     recordingFile = null; job = null; transcribing = false; cleaning = false
+                    shownSession = null
                     onStateChanged?.invoke(recordingState)
                 }
             }
@@ -264,6 +300,7 @@ class WhisperManager @JvmOverloads constructor(
         operationId++; recorder.cancel()
         DictationAudioService.stop(context)
         liveSession?.cancel(); liveSession = null
+        shownSession = null; insertionContext = null
         val activeJob = job
         activeJob?.cancel(); job = null
         if (activeJob == null) recordingFile?.delete()

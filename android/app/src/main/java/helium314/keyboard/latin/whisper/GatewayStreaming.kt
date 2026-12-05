@@ -34,6 +34,13 @@ class GatewayStreamingSession(
     private var filled = 0
     private var inputDone = false
     private val socket: WebSocket
+    private val deltas = ArrayList<String>()
+    private val finals = ArrayList<String>()
+    private var partial = ""
+    @Volatile var interim: String? = null
+        private set
+    /** Called on the socket thread whenever the live text changes. Must not throw or block. */
+    @Volatile var onInterim: ((String) -> Unit)? = null
 
     init {
         val request = Request.Builder().url(url)
@@ -99,6 +106,8 @@ class GatewayStreamingSession(
     private fun read(text: String) {
         val message = runCatching { JSONObject(text) }.getOrElse { fail(IOException("Invalid streaming transcription event.")); return }
         when (message.optString("type")) {
+            "transcript-partial", "transcript-final", "transcript-delta" ->
+                (message.opt(if (message.optString("type") == "transcript-delta") "delta" else "text") as? String)?.let { track(message.optString("type"), it) }
             "error" -> fail(IOException("Vercel AI Gateway streaming failed: " + detail(message)))
             "finish" -> {
                 val transcript = message.opt("text") as? String
@@ -109,6 +118,34 @@ class GatewayStreamingSession(
                 }
             }
         }
+    }
+
+    // Deltas are finalized and append-only; a partial replaces the previous one and follows the latest delta.
+    // Finals describe the same words as deltas, so they are only used when no delta arrived. Mirrors the desktop.
+    private fun track(type: String, text: String) {
+        val next = synchronized(lock) {
+            when (type) {
+                "transcript-delta" -> { deltas.add(text); partial = "" }
+                "transcript-final" -> { finals.add(text); partial = "" }
+                else -> partial = text
+            }
+            // Deltas and partials carry their own spacing (" really", ","); finals are whole segments.
+            val joined = (if (deltas.isNotEmpty()) deltas.joinToString("") + partial else join(finals + partial)).trim()
+            if (joined.isEmpty() || joined == interim) return
+            interim = joined
+            joined
+        }
+        try { onInterim?.invoke(next) } catch (error: Exception) { android.util.Log.w("GatewayStreaming", "Interim listener failed", error) }
+    }
+
+    private fun join(parts: List<String>): String {
+        val text = StringBuilder()
+        for (part in parts) {
+            if (part.isEmpty()) continue
+            if (text.isNotEmpty() && !text.last().isWhitespace() && !part[0].isWhitespace()) text.append(' ')
+            text.append(part)
+        }
+        return text.toString()
     }
 
     private fun fail(error: Exception) { if (result.completeExceptionally(error)) socket.cancel() }

@@ -185,6 +185,14 @@ class AccountItemsTest {
         assertEquals("sk-phone", openRouterKey())
     }
 
+    @Test fun deepSeekCleanupSyncsFromTheDesktop() = runBlocking {
+        server.put("settings.cleanupMode", "\"deepseek\"")
+        pair()
+        assertEquals(CleanupMode.DEEPSEEK, CleanupMode.read(context.prefs()))
+        Account.syncAll(context)
+        assertEquals("\"deepseek\"", server.items.getValue("settings.cleanupMode").getString("value"))
+    }
+
     @Test fun theFasterCleanupVariantAndUnsupportedModelsAreHandled() = runBlocking {
         context.prefs().edit { putString(Settings.PREF_WHISPER_TRANSCRIPTION_MODEL, "mai-transcribe-2-clean") }
         server.put("settings.cleanupMode", "\"luna-fast\"")

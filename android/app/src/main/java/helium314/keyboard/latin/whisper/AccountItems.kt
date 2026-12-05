@@ -136,7 +136,7 @@ object AccountItems {
     private fun readLocal(context: Context, includeKey: Boolean): Map<String, String?> {
         val prefs = context.prefs()
         val model = prefs.getString(Settings.PREF_WHISPER_TRANSCRIPTION_MODEL, Defaults.PREF_WHISPER_TRANSCRIPTION_MODEL)?.takeIf { it in supportedModels } ?: Defaults.PREF_WHISPER_TRANSCRIPTION_MODEL
-        val cleanup = if (prefs.getBoolean(WhisperManager.PREF_LUNA_CLEANUP, false)) prefs.getString(PREF_CLEANUP_VARIANT, "luna")?.takeIf { it == "luna-fast" } ?: "luna" else "off"
+        val cleanup = CleanupMode.read(prefs).id
         val values = mapOf(MODEL to quoted(model), CLEANUP to quoted(cleanup), RACE to prefs.getBoolean(WhisperManager.PREF_RACE_MAI, true).toString())
         if (!includeKey) return values
         return values + SECRETS.mapValues { (_, store) ->
@@ -157,10 +157,9 @@ object AccountItems {
             val text = value?.let { runCatching { JSONTokener(it).nextValue() }.getOrNull() }
             when (name) {
                 MODEL -> if (text is String && text in supportedModels) prefs.edit { putString(Settings.PREF_WHISPER_TRANSCRIPTION_MODEL, text) } else refused.add(name)
-                CLEANUP -> when (text) {
-                    "off" -> prefs.edit { putBoolean(WhisperManager.PREF_LUNA_CLEANUP, false) }
-                    "luna", "luna-fast" -> prefs.edit { putBoolean(WhisperManager.PREF_LUNA_CLEANUP, true); putString(PREF_CLEANUP_VARIANT, text as String) }
-                    else -> refused.add(name)
+                CLEANUP -> when (val mode = CleanupMode.of(text as? String)) {
+                    null -> refused.add(name)
+                    else -> prefs.edit { CleanupMode.write(this, mode) }
                 }
                 RACE -> if (text is Boolean) prefs.edit { putBoolean(WhisperManager.PREF_RACE_MAI, text) } else refused.add(name)
                 in SECRETS -> {

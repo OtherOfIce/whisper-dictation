@@ -60,6 +60,9 @@ class VoiceBarView(context: Context) : View(context) {
     }
     private val cancelIcon: Drawable = ContextCompat.getDrawable(context, R.drawable.ic_close_rounded)!!.mutate()
     private val micIcon: Drawable = ContextCompat.getDrawable(context, R.drawable.sym_keyboard_voice_rounded)!!.mutate()
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = dp(16f) }
+    private var shownSource: String? = null
+    private var shownLine = ""
     private val wavePath = Path()
     private val arcBounds = RectF()
     private var crests = FloatArray(0)
@@ -86,6 +89,10 @@ class VoiceBarView(context: Context) : View(context) {
         micFill = text
         cancelIcon.colorFilter = PorterDuffColorFilter(text, PorterDuff.Mode.SRC_IN)
         micIcon.colorFilter = PorterDuffColorFilter(cancelFill, PorterDuff.Mode.SRC_IN)
+        textPaint.color = text
+        // A soft halo in the strip colour keeps the words readable over the dots.
+        textPaint.setShadowLayer(dp(5f), 0f, 0f, backdrop)
+        shownSource = null
         fillShaderHeight = -1
         invalidate()
     }
@@ -136,6 +143,7 @@ class VoiceBarView(context: Context) : View(context) {
 
         canvas.drawColor(backdrop)
         drawWave(canvas, w, h, t)
+        drawLiveText(canvas, h)
         drawButtons(canvas, h, t)
 
         if (mode != Mode.HIDDEN || alpha > 0f) postInvalidateOnAnimation()
@@ -187,6 +195,28 @@ class VoiceBarView(context: Context) : View(context) {
             y -= step
             row++
         }
+    }
+
+    /** The live transcript, keeping the newest words visible like Gboard. */
+    private fun drawLiveText(canvas: Canvas, h: Float) {
+        val text = controller?.liveText
+        if (text.isNullOrBlank()) return
+        val left = cancelCenterX + buttonRadius + dp(12f)
+        val right = micCenterX - buttonRadius - dp(16f)
+        val room = right - left
+        if (room <= dp(24f)) return
+        if (text != shownSource) {
+            shownSource = text
+            var line = text
+            if (textPaint.measureText(line) > room) {
+                var start = maxOf(0, line.length - 160)
+                while (start < line.length && textPaint.measureText("…" + line.substring(start)) > room) start++
+                line = "…" + line.substring(start).trimStart()
+            }
+            shownLine = line
+        }
+        val baseline = h / 2 - (textPaint.descent() + textPaint.ascent()) / 2
+        canvas.drawText(shownLine, left, baseline, textPaint)
     }
 
     private fun drawButtons(canvas: Canvas, h: Float, t: Float) {

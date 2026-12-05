@@ -35,6 +35,7 @@ import kotlinx.coroutines.launch
 import helium314.keyboard.latin.whisper.Account
 import helium314.keyboard.latin.whisper.SecureCredentialStore
 import helium314.keyboard.latin.whisper.DictationAudioService
+import helium314.keyboard.latin.whisper.CleanupMode
 import helium314.keyboard.latin.whisper.WhisperManager
 import helium314.keyboard.latin.whisper.MicrophoneInput
 import helium314.keyboard.settings.Setting
@@ -72,7 +73,7 @@ fun WhisperSettingsScreen(onClickBack: () -> Unit, onClickDiagnostics: () -> Uni
     var syncStatus by remember { mutableStateOf(if (syncUrl.isBlank()) "Sync is off" else "Waiting to sync") }
     var syncBusy by remember { mutableStateOf(false) }
     var raceMai by remember { mutableStateOf(prefs.getBoolean(WhisperManager.PREF_RACE_MAI, true)) }
-    var lunaCleanup by remember { mutableStateOf(prefs.getBoolean(WhisperManager.PREF_LUNA_CLEANUP, false)) }
+    var cleanupMode by remember { mutableStateOf(CleanupMode.read(prefs)) }
     var settingsVersion by remember { mutableIntStateOf(0) }
     var shownModel by remember { mutableStateOf(prefs.getString(Settings.PREF_WHISPER_TRANSCRIPTION_MODEL, Defaults.PREF_WHISPER_TRANSCRIPTION_MODEL)) }
     // Synced settings and the key can change underneath this screen, so reread what it shows.
@@ -83,7 +84,7 @@ fun WhisperSettingsScreen(onClickBack: () -> Unit, onClickDiagnostics: () -> Uni
         keyStored = credentials.hasKey()
         gatewayStored = gatewayCredentials.hasKey()
         raceMai = prefs.getBoolean(WhisperManager.PREF_RACE_MAI, true)
-        lunaCleanup = prefs.getBoolean(WhisperManager.PREF_LUNA_CLEANUP, false)
+        cleanupMode = CleanupMode.read(prefs)
         val model = prefs.getString(Settings.PREF_WHISPER_TRANSCRIPTION_MODEL, Defaults.PREF_WHISPER_TRANSCRIPTION_MODEL)
         if (model != shownModel) { shownModel = model; settingsVersion++ }
     }
@@ -150,7 +151,7 @@ fun WhisperSettingsScreen(onClickBack: () -> Unit, onClickDiagnostics: () -> Uni
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 supportingText = { Text(when {
                     !gatewayCredentials.isAvailable() -> stringResource(R.string.whisper_api_key_locked)
-                    gatewayStored -> "Saved. Used for MAI-Transcribe-2 · Streaming."
+                    gatewayStored -> "Saved. Used for MAI-Transcribe-2 · Streaming and DeepSeek cleanup."
                     else -> "Needed for MAI-Transcribe-2 · Streaming. Syncs from your desktop when this phone has API keys."
                 }) },
             )
@@ -188,17 +189,20 @@ fun WhisperSettingsScreen(onClickBack: () -> Unit, onClickDiagnostics: () -> Uni
                 })
             }
             Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.weight(1f)) {
-                    Text("Luna cleanup", style = MaterialTheme.typography.titleSmall)
-                    Text("Remove false starts and spoken corrections before insertion. Adds a request and may change wording.", style = MaterialTheme.typography.bodySmall)
+            Text("AI cleanup", style = MaterialTheme.typography.titleSmall)
+            CleanupMode.entries.forEach { mode ->
+                Row {
+                    RadioButton(selected = cleanupMode == mode, onClick = {
+                        cleanupMode = mode
+                        prefs.edit { CleanupMode.write(this, mode) }
+                        syncScope.launch { syncTerms() }
+                    })
+                    Text(mode.label, modifier = Modifier.padding(top = 12.dp))
                 }
-                Switch(checked = lunaCleanup, onCheckedChange = {
-                    lunaCleanup = it
-                    prefs.edit { putBoolean(WhisperManager.PREF_LUNA_CLEANUP, it) }
-                    syncScope.launch { syncTerms() }
-                })
             }
+            Text("Removes false starts and resolves spoken corrections, fitted to the text around the cursor. " +
+                "DeepSeek uses the Vercel AI Gateway key, usually takes about 0.3 s, and falls back to Luna 6 Fast. " +
+                "Adds a request and may change wording.", style = MaterialTheme.typography.bodySmall)
             if (failedRecordingPresent) {
                 Spacer(Modifier.height(12.dp))
                 Text("A failed recording is saved on this device. Tap the microphone in a text field to retry it.")

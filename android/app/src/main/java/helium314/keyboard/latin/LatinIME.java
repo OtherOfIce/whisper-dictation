@@ -32,6 +32,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InlineSuggestion;
 import android.view.inputmethod.InlineSuggestionsRequest;
 import android.view.inputmethod.InlineSuggestionsResponse;
+import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodSubtype;
 
 import helium314.keyboard.accessibility.AccessibilityUtils;
@@ -48,6 +49,7 @@ import helium314.keyboard.keyboard.emoji.EmojiSearchActivityKt;
 import helium314.keyboard.keyboard.internal.KeyboardIconsSet;
 import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode;
 import helium314.keyboard.latin.common.InsetsOutlineProvider;
+import helium314.keyboard.latin.whisper.InsertionContext;
 import helium314.keyboard.latin.whisper.WhisperManager;
 import helium314.keyboard.dictionarypack.DictionaryPackConstants;
 import helium314.keyboard.event.Event;
@@ -574,6 +576,16 @@ public class LatinIME extends InputMethodService implements
             }
             onTextInput(result.getText());
             return Unit.INSTANCE;
+        });
+        mWhisperManager.setContextProvider(() -> {
+            // Up to 500 characters each side, like the desktop, so cleanup can fit casing and punctuation.
+            final InputConnection connection = getCurrentInputConnection();
+            if (connection == null) return null;
+            final CharSequence before = connection.getTextBeforeCursor(InsertionContext.LIMIT, 0);
+            final CharSequence selected = connection.getSelectedText(0);
+            final CharSequence after = connection.getTextAfterCursor(InsertionContext.LIMIT, 0);
+            return new InsertionContext(before == null ? "" : before.toString(),
+                    selected == null ? "" : selected.toString(), after == null ? "" : after.toString());
         });
         mWhisperManager.setOnStateChanged(state -> {
             if (mSuggestionStripView != null) {
