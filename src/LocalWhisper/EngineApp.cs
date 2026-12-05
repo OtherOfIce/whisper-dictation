@@ -371,6 +371,15 @@ internal sealed class EngineApp : ApplicationContext
         if (capture is null || active is null || trace is null || cancellation is null) { if (audioControl is not null) await audioControl.RestoreAsync(); gesture.Reset(); PublishState(); return; }
         recordingStage?.Dispose(); recordingStage = null; trace.Stopped(); processingPhase = "transcribing"; PublishState();
         var outcome = "Failed"; var rawText = ""; var text = ""; byte[]? audio = null;
+        // MAI's interim text is cleaned while its final transcript is still arriving.
+        SpeculativeCleanup? speculation = null;
+        if (cleanupMode == CleanupService.DeepSeek && transcriptionModel == TranscriptionModels.MaiStreaming)
+        {
+            speculation = new SpeculativeCleanup(async (input, log, token) => await DeepSeekCleanupAsync(input,
+                capturedContext is null ? InsertionContext.Empty : await capturedContext, log, token), trace, cancellation.Token);
+            active.InterimChanged += speculation.Offer;
+            speculation.Start(active.Interim);
+        }
         try
         {
             byte[] pcm; Exception? microphoneFault = null; double seconds = 0;
@@ -402,10 +411,12 @@ internal sealed class EngineApp : ApplicationContext
                 Exception? primaryFailure = null;
                 try { rawText = await active.FinishAsync(); }
                 catch (Exception ex) when (ModelTranscription.CanFallback(ex, cancellation.Token)) { primaryFailure = ex; }
+                finally { if (speculation is not null) active.InterimChanged -= speculation.Offer; }
                 if (string.IsNullOrWhiteSpace(rawText) && primaryFailure is null)
                     primaryFailure = new InvalidDataException("The selected model returned no transcript.");
                 if (active.Failed > 0 || primaryFailure is not null)
                 {
+                    speculation?.Cancel(); speculation = null;
                     var partialText = rawText;
                     trace.Fallback(transcriptionModel, primaryFailure?.Message ?? active.LastError ?? "Part of the recording could not be transcribed.");
                     try
@@ -443,7 +454,8 @@ internal sealed class EngineApp : ApplicationContext
                         _ => "AI cleanup (Luna)"
                     }))
                     {
-                        var result = await CleanupAsync(rawText, context, trace, cancellation.Token);
+                        var result = speculation is not null ? await speculation.CleanAsync(rawText)
+                            : await CleanupAsync(rawText, context, trace, cancellation.Token);
                         text = result.Text; trace.Cost("cleanup", result.Model, result.Cost);
                     }
                 }
@@ -496,6 +508,7 @@ internal sealed class EngineApp : ApplicationContext
         }
         finally
         {
+            speculation?.Cancel();
             if (audioControl is not null) await audioControl.RestoreAsync();
             if (ReferenceEquals(dictationAudio, audioControl)) dictationAudio = null;
             trace.Complete(outcome); cancellation.Cancel(); cancellation.Dispose(); operation = null; metrics = null; session = null; insertionContext = null; processingPhase = null; gesture.Reset();
@@ -544,25 +557,14 @@ internal sealed class EngineApp : ApplicationContext
     // Retries and alternate transcripts are user-initiated and run outside dictation, but must not hang forever.
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(3);
     private TranscriptionPipeline Pipeline() => new(http, new(apiKey, xaiApiKey, gatewayApiKey));
-    // DeepSeek runs through the Vercel gateway. If it fails, times out, or returns unusable text,
-    // Luna Fast retries the same cleanup when an OpenRouter key is available.
     private async Task<CleanupResult> CleanupAsync(string rawText, InsertionContext context, SessionMetrics trace, CancellationToken cancellation)
     {
-        var service = new CleanupService(http, dictionaryTerms);
-        if (cleanupMode != CleanupService.DeepSeek)
-            return await service.CleanupAsync(rawText, context, apiKey,
-                cleanupMode == CleanupService.LunaFast ? CleanupServiceTier.Fast : CleanupServiceTier.Standard, cancellation);
-        try
-        {
-            return await service.CleanupAsync(rawText, context, gatewayApiKey, CleanupServiceTier.Standard,
-                CleanupService.DeepSeekProfile(rawText), cancellation);
-        }
-        catch (Exception ex) when (!cancellation.IsCancellationRequested && !string.IsNullOrWhiteSpace(apiKey))
-        {
-            trace.Fallback(CleanupService.DeepSeekModel, ex.Message);
-            return await service.CleanupAsync(rawText, context, apiKey, CleanupServiceTier.Fast, cancellation);
-        }
+        if (cleanupMode == CleanupService.DeepSeek) return await DeepSeekCleanupAsync(rawText, context, trace, cancellation);
+        return await new CleanupService(http, dictionaryTerms).CleanupAsync(rawText, context, apiKey,
+            cleanupMode == CleanupService.LunaFast ? CleanupServiceTier.Fast : CleanupServiceTier.Standard, cancellation);
     }
+    private Task<CleanupResult> DeepSeekCleanupAsync(string rawText, InsertionContext context, SessionMetrics trace, CancellationToken cancellation) =>
+        new CleanupService(http, dictionaryTerms).DeepSeekAsync(rawText, context, gatewayApiKey, apiKey, trace, cancellation);
     private ModelTranscription CreateModelTranscription(SessionMetrics trace, IReadOnlyList<string> dictionary, bool doubleTranscription = false) => Pipeline().Recorded(trace, dictionary, doubleTranscription);
     private static string ModelLabel(string model) => TranscriptionModels.Describe(model).Label;
     private async Task<object> TranscribeFileAsync(string path, string format, string model, bool useFallback)

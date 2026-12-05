@@ -11,6 +11,8 @@ internal interface ITranscriptionSession
     int Count { get; }
     void EnqueuePcm(byte[] pcm);
     Task<string> FinishAsync();
+    string? Interim => null;
+    event Action<string>? InterimChanged { add { } remove { } }
 }
 
 internal sealed class TranscriptionSession(HttpClient http, string key, SessionMetrics metrics, CancellationToken token,

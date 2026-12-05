@@ -66,6 +66,9 @@ exports.run = async ({ main, overlay: currentOverlay, learning, app, engineEvent
   engineEvent({ type: 'metricsUpdated', id: 'demo-0', metrics: { ...history[0].metrics, streamingAttempts: [{ model: 'microsoft/mai-transcribe-2-streaming', startedMs: 0, connectedMs: 100, firstTranscriptMs: 400, lastTranscriptMs: 18000, transcriptEvents: 20, inputCompletedMs: 18432, endedMs: 48432, outcome: 'Failed', failureStage: 'finalize' }] } });
   await wait(150);
   assert((await text('timing-facts')).includes('Failed while waiting for the completed transcript'));
+  engineEvent({ type: 'metricsUpdated', id: 'demo-0', metrics: { ...history[0].metrics, speculation: { hit: true, requests: 2, matchedAfterStopMs: 40, savedMs: 180 }, hedges: [{ cutoffMs: 450, winnerAttempt: 2, winnerMs: 210, loserMs: null, savedMs: null, stage: 'Cleanup' }] } });
+  await wait(150);
+  assert((await text('timing-facts')).includes('Used · 2 requests') && (await text('timing-facts')).includes('Cleanup hedge'));
   await click('#include-recording'); await wait(100);
   assert.equal(await evaluate('document.querySelectorAll("[data-stage=Recording]").length'), 1);
   await shot('performance');

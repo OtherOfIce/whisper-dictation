@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace LocalWhisper.Streaming;
@@ -12,6 +13,9 @@ internal interface IStreamingProtocol
     Task ConnectAsync(IStreamingTransport transport, CancellationToken token);
     Task CompleteInputAsync(IStreamingTransport transport, CancellationToken token);
     StreamingEvent Read(JsonDocument message);
+    // Provisional transcript so far. Only providers whose events can be assembled reliably expose it.
+    string? Interim => null;
+    event Action<string>? InterimChanged { add { } remove { } }
 }
 
 internal sealed class GrokStreamingProtocol(string key, IReadOnlyList<string> dictionary) : IStreamingProtocol
@@ -73,7 +77,44 @@ internal sealed class GatewayStreamingProtocol(string key) : IStreamingProtocol
             return new(text, Completed: true, Transcript: true);
         }
         var transcript = type is "transcript-partial" or "transcript-final" or "transcript-delta";
-        return new(Transcript: transcript && !string.IsNullOrWhiteSpace(StreamingJson.Text(message, type == "transcript-delta" ? "delta" : "text")));
+        var piece = transcript ? StreamingJson.Text(message, type == "transcript-delta" ? "delta" : "text") : null;
+        if (piece is not null) Track(type!, piece);
+        return new(Transcript: !string.IsNullOrWhiteSpace(piece));
+    }
+    private readonly object gate = new();
+    private readonly List<string> deltas = [], finals = [];
+    private string partial = "", interim = "";
+    public event Action<string>? InterimChanged;
+    public string? Interim { get { lock (gate) return interim.Length == 0 ? null : interim; } }
+    // Deltas are finalized and append-only; a partial replaces the previous one and follows the latest delta.
+    // Finals describe the same words as deltas, so they are only used when no delta arrived.
+    private void Track(string type, string text)
+    {
+        string next;
+        lock (gate)
+        {
+            if (type == "transcript-delta") { deltas.Add(text); partial = ""; }
+            else if (type == "transcript-final") { finals.Add(text); partial = ""; }
+            else partial = text;
+            // Deltas and partials carry their own spacing (" really", ","); finals are whole segments.
+            next = (deltas.Count > 0 ? string.Concat(deltas) + partial : Join([.. finals, partial])).Trim();
+            if (next == interim) return;
+            interim = next;
+        }
+        // A listener must never break the transcript it is listening to.
+        try { InterimChanged?.Invoke(next); }
+        catch (Exception ex) { EngineLog.Error("Interim transcript listener", ex); }
+    }
+    private static string Join(IEnumerable<string> parts)
+    {
+        var text = new StringBuilder();
+        foreach (var part in parts)
+        {
+            if (part.Length == 0) continue;
+            if (text.Length > 0 && !char.IsWhiteSpace(text[^1]) && !char.IsWhiteSpace(part[0])) text.Append(' ');
+            text.Append(part);
+        }
+        return text.ToString();
     }
 }
 
