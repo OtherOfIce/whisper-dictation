@@ -208,6 +208,15 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     val isShowingMoreSuggestionPanel get() = moreSuggestionsView.isShowingInParent
 
     /** A connection back to the input method. */
+    private val voiceBar = VoiceBarView(context).also {
+        it.applyColors(Settings.getValues().mColors)
+        addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    fun setVoiceController(controller: helium314.keyboard.latin.whisper.VoiceInputController?) {
+        voiceBar.controller = controller
+    }
+
     fun setListener(newListener: Listener, inputView: View) {
         listener = newListener
         moreSuggestionsView.listener = newListener
@@ -318,6 +327,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     }
 
     override fun onInterceptTouchEvent(motionEvent: MotionEvent): Boolean {
+        if (voiceBar.isVisible) return false
         // Detecting sliding up finger to show MoreSuggestionsView.
         return moreSuggestionsView.shouldInterceptTouchEvent(motionEvent)
     }
@@ -507,6 +517,12 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     }
 
     fun updateWhisperState(state: helium314.keyboard.latin.whisper.WhisperManager.RecordingState) {
+        voiceBar.show(when (state) {
+            helium314.keyboard.latin.whisper.WhisperManager.RecordingState.RECORDING -> VoiceBarView.Mode.LISTENING
+            helium314.keyboard.latin.whisper.WhisperManager.RecordingState.TRANSCRIBING,
+            helium314.keyboard.latin.whisper.WhisperManager.RecordingState.CLEANING -> VoiceBarView.Mode.PROCESSING
+            else -> VoiceBarView.Mode.HIDDEN
+        })
         val voiceIsQuickPinned = Settings.getValues().mQuickPinToolbarKeys &&
             ToolbarKey.VOICE in getPinnedToolbarKeys(context.prefs())
         val voiceKeys = listOfNotNull(

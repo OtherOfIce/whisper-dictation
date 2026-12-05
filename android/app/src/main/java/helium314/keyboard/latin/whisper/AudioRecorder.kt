@@ -27,6 +27,9 @@ class AudioRecorder(private val context: Context) {
     @Volatile private var pcmListener: ((ByteArray, Int) -> Unit)? = null
     fun captureMetadata(): JSONObject? = captureInfo?.let { JSONObject(it.toString()) }
     val isActive: Boolean get() = recorder != null
+    /** Loudness of the latest captured block, 0 (silence) to 1 (loud speech), for the voice animation. */
+    @Volatile var level = 0f
+        private set
 
     @SuppressLint("MissingPermission")
     @Synchronized
@@ -75,6 +78,7 @@ class AudioRecorder(private val context: Context) {
                 return false
             }
             recorder = audioRecord
+            level = 0f
             captureStartedMs = SystemClock.elapsedRealtime()
             captureError = null
             captureInfo = JSONObject().put("source", "MIC").put("requestedSampleRate", AudioRecordingSpec.SAMPLE_RATE)
@@ -128,6 +132,7 @@ class AudioRecorder(private val context: Context) {
 
     private fun stopWriter(current: AudioRecord) {
         writerRunning = false
+        level = 0f
         runCatching { current.stop() }
         val writer = writerThread
         writerThread = null
@@ -154,12 +159,14 @@ class AudioRecorder(private val context: Context) {
         var pcmBytes = 0
         try {
             while (writerRunning && pcmBytes < AudioRecordingSpec.MAX_PCM_BYTES) {
-                val requested = minOf(buffer.size, AudioRecordingSpec.MAX_PCM_BYTES - pcmBytes)
+                // Small reads keep the level meter (and live streaming) responsive; AudioRecord still buffers the rest.
+                val requested = minOf(buffer.size, READ_BYTES, AudioRecordingSpec.MAX_PCM_BYTES - pcmBytes)
                 val read = audioRecord.read(buffer, 0, requested)
                 if (read > 0) {
                     if (pcmBytes == 0) updateInputDevice(audioRecord)
                     output.write(buffer, 0, read)
                     pcmBytes += read
+                    level = levelOf(buffer, read)
                     pcmListener?.let { listener -> runCatching { listener(buffer, read) } }
                 } else if (read != 0 && writerRunning) {
                     throw IllegalStateException("AudioRecord read failed: $read")
@@ -175,6 +182,26 @@ class AudioRecorder(private val context: Context) {
                 output.write(AudioRecordingSpec.wavHeader(pcmBytes))
             }
             runCatching { output.close() }
+        }
+    }
+
+    companion object {
+        /** 40 ms of 16 kHz mono PCM; also one live-streaming frame. */
+        private const val READ_BYTES = 1280
+
+        /** Maps the RMS of 16-bit little-endian PCM to 0..1 across roughly -55 dBFS (room noise) to -12 dBFS (loud speech). */
+        fun levelOf(pcm: ByteArray, length: Int): Float {
+            val samples = length / 2
+            if (samples == 0) return 0f
+            var sum = 0.0
+            for (i in 0 until samples) {
+                val sample = (pcm[2 * i].toInt() and 0xff) or (pcm[2 * i + 1].toInt() shl 8)
+                sum += sample.toDouble() * sample
+            }
+            val rms = kotlin.math.sqrt(sum / samples) / 32768.0
+            if (rms <= 0.0) return 0f
+            val db = 20 * kotlin.math.log10(rms)
+            return ((db + 55) / 43).coerceIn(0.0, 1.0).toFloat()
         }
     }
 }

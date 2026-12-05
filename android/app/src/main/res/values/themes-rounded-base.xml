@@ -24,6 +24,10 @@
     >
         <!-- This should be aligned with KeyboardTheme.THEME_ID_* -->
         <item name="themeId">RoundedBase</item>
+        <item name="horizontalGap">@fraction/config_key_horizontal_gap_rounded</item>
+        <item name="verticalGap">@fraction/config_key_vertical_gap_rounded</item>
+        <item name="keyboardTopPadding">@fraction/config_keyboard_top_padding_rounded</item>
+        <item name="keyboardBottomPadding">@fraction/config_keyboard_bottom_padding_rounded</item>
     </style>
 
     <style

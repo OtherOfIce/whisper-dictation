@@ -29,7 +29,7 @@ class WhisperManager @JvmOverloads constructor(
     private val credentials: SecureCredentialStore = SecureCredentialStore(context),
     private val gatewayCredentials: SecureCredentialStore = SecureCredentialStore(context, "gateway"),
     private val streamingFactory: (String, String) -> GatewayStreamingSession = { key, language -> GatewayStreamingSession(key, language) },
-) {
+) : VoiceInputController {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     init {
         scope.launch {
@@ -60,6 +60,9 @@ class WhisperManager @JvmOverloads constructor(
         failedRecording.isFile -> RecordingState.RETRY_READY
         else -> RecordingState.IDLE
     }
+    override val inputLevel: Float get() = if (recorder.isActive) recorder.level else 0f
+    override fun stopRecording() = releaseRecord()
+    override fun cancelRecording() = cancelCurrent()
     var onTranscriptionResult: ((TranscriptionResult) -> Unit)? = null
     var onStateChanged: ((RecordingState) -> Unit)? = null
     enum class RecordingState { IDLE, RECORDING, TRANSCRIBING, CLEANING, RETRY_READY }
@@ -93,13 +96,14 @@ class WhisperManager @JvmOverloads constructor(
             Toast.makeText(context, "Microphone unavailable", Toast.LENGTH_SHORT).show(); return
         }
         liveSession = session
+        // Show the voice bar first: the media pause below can take a moment and the bar should feel instant.
+        tick(); onStateChanged?.invoke(RecordingState.RECORDING)
         if (context.prefs().getBoolean(DictationAudioService.PREF_PAUSE_MEDIA, true)) DictationAudioService.start(context)
-        vibrate(50); onStateChanged?.invoke(RecordingState.RECORDING)
     }
 
     fun releaseRecord() {
         if (!recorder.isActive) return
-        vibrate(100)
+        tick()
         val file = recorder.stop()
         if (file == null) { DictationAudioService.stop(context); onStateChanged?.invoke(RecordingState.IDLE); return }
         recordingFile = file
@@ -270,12 +274,15 @@ class WhisperManager @JvmOverloads constructor(
         if (showMessage && wasActive) Toast.makeText(context, "Voice input cancelled", Toast.LENGTH_SHORT).show()
     }
 
-    private fun vibrate(ms: Long) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+    /** A short, crisp click like a key press, rather than a buzz. */
+    private fun tick() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vibrator.vibrate(VibrationEffect.createOneShot(15, VibrationEffect.DEFAULT_AMPLITUDE))
         } else {
             @Suppress("DEPRECATION")
-            vibrator.vibrate(ms)
+            vibrator.vibrate(15)
         }
     }
     fun release() { cancelCurrent(); scope.cancel() }
